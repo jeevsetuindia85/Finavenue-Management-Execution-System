@@ -31,9 +31,9 @@ export const Header: React.FC<HeaderProps> = ({ currentUser, onUserSwitch }) => 
   const fetchNotifs = async () => {
     try {
       const data = await api.getNotifications();
-      setNotifications(data);
+      setNotifications(Array.isArray(data) ? data : []);
       const countRes = await api.getNotificationCount();
-      setUnreadCount(countRes.unread_count);
+      setUnreadCount(countRes?.unread_count ?? 0);
     } catch (err) {
       // ignore
     }

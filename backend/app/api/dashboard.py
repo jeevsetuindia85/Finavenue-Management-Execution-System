@@ -364,9 +364,21 @@ async def get_employee_dashboard(
         "status": getattr(current_user, 'status', 'active')
     }
     
+    recent_submissions_list = [
+        t for t in my_tasks
+        if t.submitted_at or t.status in ("under_review", "completed", "on_hold") or t.submission_notes or t.admin_feedback
+    ][:10]
+
     return {
         "user": user_payload,
         "employee": user_payload,
+        "total_assigned": total_assigned,
+        "today_tasks": today_tasks,
+        "pending_tasks": pending_tasks,
+        "under_review_tasks": under_review_tasks,
+        "completed_tasks": completed_tasks,
+        "overdue_tasks": overdue_tasks,
+        "productivity_pct": productivity,
         "kpis": {
             "total_assigned": total_assigned,
             "today_tasks": today_tasks,
@@ -380,22 +392,40 @@ async def get_employee_dashboard(
         "upcoming_deadlines": [
             {
                 "id": t.id,
+                "activity_code": t.activity_code,
                 "name": t.name,
+                "description": t.description,
                 "due_date": t.due_date.isoformat() if t.due_date else None,
                 "priority": t.priority,
                 "status": t.status,
                 "rag_status": t.rag_status
             } for t in upcoming_tasks
         ],
-        "recent_tasks": [
+        "recent_submissions": [
             {
                 "id": t.id,
+                "activity_code": t.activity_code,
                 "name": t.name,
                 "status": t.status,
                 "priority": t.priority,
                 "due_date": t.due_date.isoformat() if t.due_date else None,
                 "submission_notes": t.submission_notes,
                 "admin_feedback": t.admin_feedback,
+                "submitted_at": t.submitted_at.isoformat() if t.submitted_at else None,
+                "rag_status": t.rag_status
+            } for t in recent_submissions_list
+        ],
+        "recent_tasks": [
+            {
+                "id": t.id,
+                "activity_code": t.activity_code,
+                "name": t.name,
+                "status": t.status,
+                "priority": t.priority,
+                "due_date": t.due_date.isoformat() if t.due_date else None,
+                "submission_notes": t.submission_notes,
+                "admin_feedback": t.admin_feedback,
+                "submitted_at": t.submitted_at.isoformat() if t.submitted_at else None,
                 "rag_status": t.rag_status
             } for t in my_tasks[:10]
         ]

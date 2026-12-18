@@ -79,7 +79,10 @@ export const DashboardPage: React.FC = () => {
     );
   }
 
-  const { kpis, goal_cards, alerts, charts } = data;
+  const kpis = data.kpis || ({} as any);
+  const goal_cards = Array.isArray(data.goal_cards) ? data.goal_cards : [];
+  const alerts = Array.isArray(data.alerts) ? data.alerts : [];
+  const charts = data.charts || ({} as any);
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">

@@ -94,6 +94,19 @@ export const EmployeeDashboardPage: React.FC = () => {
     department: 'Operations',
     designation: 'Team Member'
   };
+  const kpis = (data as any).kpis || {};
+  const totalAssigned = data.total_assigned ?? kpis.total_assigned ?? 0;
+  const todayTasks = data.today_tasks ?? kpis.today_tasks ?? 0;
+  const pendingTasks = data.pending_tasks ?? kpis.pending_tasks ?? 0;
+  const underReviewTasks = data.under_review_tasks ?? kpis.under_review_tasks ?? 0;
+  const completedTasks = data.completed_tasks ?? kpis.completed_tasks ?? 0;
+  const productivityPct = data.productivity_pct ?? kpis.productivity_pct ?? 0;
+  const upcomingDeadlines = Array.isArray(data.upcoming_deadlines) ? data.upcoming_deadlines : [];
+  const recentSubmissions = Array.isArray(data.recent_submissions)
+    ? data.recent_submissions
+    : Array.isArray((data as any).recent_tasks)
+    ? (data as any).recent_tasks
+    : [];
 
   return (
     <div className="space-y-8 animate-in fade-in duration-200">
@@ -111,7 +124,7 @@ export const EmployeeDashboardPage: React.FC = () => {
               </span>
             </div>
             <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">
-              Welcome back, {user.full_name}!
+              Welcome back, {user.full_name || (user as any).name || 'Team Member'}!
             </h1>
             <p className="text-slate-300 text-sm mt-1 max-w-xl">
               Track your daily tasks, submit completed work for Admin review, and review real-time feedback.
@@ -124,7 +137,7 @@ export const EmployeeDashboardPage: React.FC = () => {
               className="px-4 py-2.5 bg-teal-500 hover:bg-teal-400 text-slate-900 font-bold rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-teal-500/20 transition"
             >
               <ListTodo size={15} />
-              Open My Tasks ({data.pending_tasks})
+              Open My Tasks ({pendingTasks})
             </button>
             <button
               onClick={() => navigate('/my-submissions')}
@@ -145,7 +158,7 @@ export const EmployeeDashboardPage: React.FC = () => {
             <span className="text-xs font-medium">Assigned</span>
             <ListTodo size={16} className="text-slate-600" />
           </div>
-          <div className="text-2xl font-bold text-slate-900">{data.total_assigned}</div>
+          <div className="text-2xl font-bold text-slate-900">{totalAssigned}</div>
           <div className="text-[11px] text-slate-500 mt-1">Total tasks</div>
         </div>
 
@@ -155,7 +168,7 @@ export const EmployeeDashboardPage: React.FC = () => {
             <span className="text-xs font-medium">Due Today</span>
             <Clock size={16} className="text-amber-500" />
           </div>
-          <div className="text-2xl font-bold text-amber-600">{data.today_tasks}</div>
+          <div className="text-2xl font-bold text-amber-600">{todayTasks}</div>
           <div className="text-[11px] text-slate-500 mt-1">Immediate focus</div>
         </div>
 
@@ -165,7 +178,7 @@ export const EmployeeDashboardPage: React.FC = () => {
             <span className="text-xs font-medium">In Progress</span>
             <TrendingUp size={16} className="text-blue-500" />
           </div>
-          <div className="text-2xl font-bold text-blue-600">{data.pending_tasks}</div>
+          <div className="text-2xl font-bold text-blue-600">{pendingTasks}</div>
           <div className="text-[11px] text-slate-500 mt-1">Active tasks</div>
         </div>
 
@@ -175,7 +188,7 @@ export const EmployeeDashboardPage: React.FC = () => {
             <span className="text-xs font-medium">Under Review</span>
             <FileCheck2 size={16} className="text-indigo-500" />
           </div>
-          <div className="text-2xl font-bold text-indigo-600">{data.under_review_tasks}</div>
+          <div className="text-2xl font-bold text-indigo-600">{underReviewTasks}</div>
           <div className="text-[11px] text-slate-500 mt-1">Awaiting approval</div>
         </div>
 
@@ -185,7 +198,7 @@ export const EmployeeDashboardPage: React.FC = () => {
             <span className="text-xs font-medium">Completed</span>
             <CheckCircle2 size={16} className="text-emerald-500" />
           </div>
-          <div className="text-2xl font-bold text-emerald-600">{data.completed_tasks}</div>
+          <div className="text-2xl font-bold text-emerald-600">{completedTasks}</div>
           <div className="text-[11px] text-slate-500 mt-1">Approved by Admin</div>
         </div>
 
@@ -195,7 +208,7 @@ export const EmployeeDashboardPage: React.FC = () => {
             <span className="text-xs font-medium">Productivity</span>
             <ShieldCheck size={16} className="text-teal-600" />
           </div>
-          <div className="text-2xl font-bold text-teal-600">{data.productivity_pct}%</div>
+          <div className="text-2xl font-bold text-teal-600">{productivityPct}%</div>
           <div className="text-[11px] text-slate-500 mt-1">Completion rate</div>
         </div>
       </div>
@@ -218,14 +231,14 @@ export const EmployeeDashboardPage: React.FC = () => {
               </button>
             </div>
 
-            {data.upcoming_deadlines.length === 0 ? (
+            {upcomingDeadlines.length === 0 ? (
               <div className="text-center py-10 text-slate-400">
                 <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-400 mb-2" />
                 <p className="text-xs font-medium">No pending deadlines! You're completely caught up.</p>
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {data.upcoming_deadlines.map((task) => (
+                {upcomingDeadlines.map((task) => (
                   <div key={task.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/60 p-2 rounded-lg transition">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
@@ -257,7 +270,7 @@ export const EmployeeDashboardPage: React.FC = () => {
                           <Clock size={11} className="text-slate-400" />
                           Due: {task.due_date ? new Date(task.due_date).toLocaleDateString() : 'No date'}
                         </div>
-                        <div className="text-[10px] text-slate-400 capitalize">Status: {task.status.replace('_', ' ')}</div>
+                        <div className="text-[10px] text-slate-400 capitalize">Status: {(task.status || '').replace('_', ' ')}</div>
                       </div>
 
                       {task.status !== 'under_review' && task.status !== 'completed' && (
@@ -296,13 +309,13 @@ export const EmployeeDashboardPage: React.FC = () => {
               </button>
             </div>
 
-            {data.recent_submissions.length === 0 ? (
+            {recentSubmissions.length === 0 ? (
               <div className="text-center py-8 text-slate-400 text-xs">
                 No recent task submissions.
               </div>
             ) : (
               <div className="space-y-3">
-                {data.recent_submissions.map((task) => (
+                {recentSubmissions.map((task) => (
                   <div key={task.id} className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-slate-800 truncate">{task.name}</span>

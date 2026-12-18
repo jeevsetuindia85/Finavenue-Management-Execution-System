@@ -52,6 +52,12 @@
 ### 2.2 Core Locked Features
 1. **Authentication:** Mandatory Login screen (`/login`), zero public registration, JWT token auth (`access_token` + `refresh_token`), Bcrypt hashing, AuditLog + LoginSession tracking.
 2. **Hiring Management (`/hiring`):** Candidate Pipeline Funnel, Agency CRM, Reference Calls, Conference Tracker, and **Upload CV (Auto-Fill)** (`POST /api/v1/hiring/candidates/parse-cv`) where selecting Target Position + Source Type and uploading a PDF/DOCX/TXT automatically populates Full Name, Email, Phone, Expected Compensation, Remarks, and attaches the CV link (`View CV`).
+   * **Step-by-Step Pipeline Lock:**
+     - `1. Sourced` -> `2. CV Received` (only next step allowed).
+     - `2. CV Received` -> `3. Screening` (requires Salary Expectations / Expected CTC).
+     - `3. Screening` -> `4. Interview` (requires Salary Expectations; automatically creates an urgent high-priority Pending Admin Task & Notifications/Dashboard Alerts until Interview Date & Time are scheduled).
+     - `4. Interview`: Schedule Date & Time (`POST /hiring/candidates/{id}/interviews`, synced to Calendar and auto-completes the pending scheduling task). Only **after** Interview Date & Time are scheduled can **Management / Admin** (`admin`, `management`) make the **Final (`selected`) / Hold (`on_hold`) / Reject (`rejected`)** decision (`POST /hiring/candidates/{id}/decision`).
+     - `5. Selected` -> `6. Offer` -> `7. Joined` (Management / Admin approval only).
 3. **Interactive Notifications (`Header.tsx`):** Clicking any notification routes directly to the relevant page (`/admin/tasks?status=under_review`, `/hiring`, `/expansion`, `/reviews`, etc.).
 4. **Reports & Google Calendar:** Excel/CSV/PDF exports and linked Google Calendar sync preserved intact.
 

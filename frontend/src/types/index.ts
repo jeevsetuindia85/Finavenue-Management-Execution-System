@@ -156,10 +156,12 @@ export interface CandidateInterview {
   id: string;
   candidate_id: string;
   interview_date?: string;
+  interview_time?: string;
   panel?: string;
   outcome?: string;
   feedback?: string;
   next_round?: string;
+  status?: string;
   created_at: string;
 }
 
@@ -171,7 +173,7 @@ export interface Candidate {
   position: string;
   source_type: 'agency' | 'network' | 'conference' | 'referral' | 'direct';
   source_agency_id?: string;
-  current_stage: 'source' | 'cv_received' | 'screening' | 'interview_scheduled' | 'interview_completed' | 'selected' | 'offer_released' | 'joined' | 'rejected';
+  current_stage: 'source' | 'cv_received' | 'screening' | 'interview_scheduled' | 'interview_completed' | 'on_hold' | 'selected' | 'offer_released' | 'joined' | 'rejected';
   expected_compensation?: string;
   offer_status?: string;
   joining_date?: string;

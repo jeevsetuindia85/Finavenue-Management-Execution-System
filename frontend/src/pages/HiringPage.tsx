@@ -15,18 +15,23 @@ import {
   Briefcase,
   Upload,
   Sparkles,
-  ExternalLink
+  ExternalLink,
+  ShieldCheck,
+  BellRing,
+  IndianRupee
 } from 'lucide-react';
 import {
   HiringAgency,
   Candidate,
   ProfessionalReference,
   Conference,
-  HiringSummary
+  HiringSummary,
+  User
 } from '../types';
 import { api } from '../services/api';
 
 export const HiringPage: React.FC = () => {
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [summary, setSummary] = useState<HiringSummary | null>(null);
   const [agencies, setAgencies] = useState<HiringAgency[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -37,6 +42,26 @@ export const HiringPage: React.FC = () => {
   // Active section tab
   const [section, setSection] = useState<'pipeline' | 'agencies' | 'references' | 'conferences'>('pipeline');
   const [positionFilter, setPositionFilter] = useState<string>('all');
+
+  // Step-by-step workflow modals
+  const [salaryModal, setSalaryModal] = useState<{
+    candidate: Candidate;
+    targetStage: string;
+    expected_compensation: string;
+  } | null>(null);
+  const [interviewModal, setInterviewModal] = useState<{
+    candidate: Candidate;
+    interview_date: string;
+    interview_time: string;
+    panel: string;
+    feedback: string;
+  } | null>(null);
+  const [decisionModal, setDecisionModal] = useState<{
+    candidate: Candidate;
+    decision: 'selected' | 'on_hold' | 'rejected';
+    feedback: string;
+  } | null>(null);
+  const [workflowSubmitting, setWorkflowSubmitting] = useState(false);
 
   // Modals
   const [showAgencyModal, setShowAgencyModal] = useState(false);
@@ -91,13 +116,15 @@ export const HiringPage: React.FC = () => {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [sumData, agData, candData, refData, confData] = await Promise.all([
+      const [meData, sumData, agData, candData, refData, confData] = await Promise.all([
+        api.getCurrentUser().catch(() => null),
         api.getHiringSummary(),
         api.getAgencies(),
         api.getCandidates(),
         api.getReferences(),
         api.getConferences(),
       ]);
+      if (meData) setCurrentUser(meData);
       setSummary(sumData);
       setAgencies(agData);
       setCandidates(candData);
@@ -210,12 +237,94 @@ export const HiringPage: React.FC = () => {
     }
   };
 
-  const handleStageChange = async (candidateId: string, nextStage: string) => {
+  const isAdminOrMgmt = currentUser?.role === 'admin' || currentUser?.role === 'management';
+
+  const handleStageChange = async (candidate: Candidate, nextStage: string) => {
+    if (!nextStage || nextStage === candidate.current_stage) return;
+
+    // 1. Moving CV Received -> Screening MUST prompt for Salary Expectations
+    if (nextStage === 'screening') {
+      setSalaryModal({
+        candidate,
+        targetStage: 'screening',
+        expected_compensation: candidate.expected_compensation || '',
+      });
+      return;
+    }
+
+    // 2. Moving Screening -> Interview requires Salary Expectations to already be entered
+    if (nextStage === 'interview_scheduled' && !(candidate.expected_compensation || '').trim()) {
+      setSalaryModal({
+        candidate,
+        targetStage: 'interview_scheduled',
+        expected_compensation: '',
+      });
+      return;
+    }
+
     try {
-      await api.updateCandidate(candidateId, { current_stage: nextStage as any });
-      setCandidates(candidates.map(c => c.id === candidateId ? { ...c, current_stage: nextStage as any } : c));
-    } catch (err) {
-      console.error(err);
+      await api.updateCandidate(candidate.id, { current_stage: nextStage as any });
+      await fetchData();
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || 'Could not update candidate stage.');
+    }
+  };
+
+  const handleSalaryModalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!salaryModal || !salaryModal.expected_compensation.trim()) return;
+    try {
+      setWorkflowSubmitting(true);
+      await api.updateCandidate(salaryModal.candidate.id, {
+        expected_compensation: salaryModal.expected_compensation.trim(),
+        current_stage: salaryModal.targetStage as any,
+      });
+      setSalaryModal(null);
+      await fetchData();
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || 'Failed to update salary expectation.');
+    } finally {
+      setWorkflowSubmitting(false);
+    }
+  };
+
+  const handleScheduleInterviewSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!interviewModal || !interviewModal.interview_date) return;
+    try {
+      setWorkflowSubmitting(true);
+      await api.addCandidateInterview(interviewModal.candidate.id, {
+        interview_date: interviewModal.interview_date,
+        interview_time: interviewModal.interview_time,
+        panel: interviewModal.panel.trim() || 'Management / Admin Panel',
+        feedback: interviewModal.feedback.trim() || undefined,
+        status: 'scheduled',
+      });
+      setInterviewModal(null);
+      await fetchData();
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || 'Failed to schedule interview.');
+    } finally {
+      setWorkflowSubmitting(false);
+    }
+  };
+
+  const handleDecisionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!decisionModal) return;
+    try {
+      setWorkflowSubmitting(true);
+      await api.decideCandidateInterview(
+        decisionModal.candidate.id,
+        decisionModal.decision,
+        decisionModal.feedback.trim() || undefined
+      );
+      setDecisionModal(null);
+      await fetchData();
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || 'Failed to record interview decision.');
+    } finally {
+      setWorkflowSubmitting(false);
     }
   };
 
@@ -224,11 +333,21 @@ export const HiringPage: React.FC = () => {
     { key: 'source', label: '1. Sourced' },
     { key: 'cv_received', label: '2. CV Received' },
     { key: 'screening', label: '3. Screening' },
-    { key: 'interview_completed', label: '4. Interview' },
+    { key: 'interview_scheduled', label: '4. Interview' },
     { key: 'selected', label: '5. Selected' },
     { key: 'offer_released', label: '6. Offer' },
     { key: 'joined', label: '7. Joined' },
   ];
+
+  const isInInterviewStage = (stage: string) =>
+    stage === 'interview_scheduled' || stage === 'interview_completed' || stage === 'on_hold';
+
+  const getScheduledInterview = (cand: Candidate) =>
+    (cand.interviews || []).find((iv) => Boolean(iv.interview_date));
+
+  const pendingInterviewCandidates = candidates.filter(
+    (c) => (c.current_stage === 'interview_scheduled' || c.current_stage === 'interview_completed') && !getScheduledInterview(c)
+  );
 
   const filteredCandidates = candidates.filter((c) => {
     if (positionFilter !== 'all' && c.position !== positionFilter) return false;
@@ -411,11 +530,52 @@ export const HiringPage: React.FC = () => {
       {/* SECTION 1: CANDIDATE PIPELINE FUNNEL */}
       {section === 'pipeline' && (
         <div className="space-y-4">
+          {/* Urgent Alert for Unscheduled Interviews */}
+          {pendingInterviewCandidates.length > 0 && (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <BellRing className="w-5 h-5 text-rose-600 shrink-0 mt-0.5 animate-pulse" />
+                <div>
+                  <h3 className="text-xs font-bold text-rose-900 uppercase tracking-wider">
+                    Urgent Pending Task: {pendingInterviewCandidates.length} Interview Scheduling Alert
+                    {pendingInterviewCandidates.length > 1 ? 's' : ''}
+                  </h3>
+                  <p className="text-xs text-rose-700 mt-0.5">
+                    Following candidate(s) moved from Screening to Interview — please schedule Interview Date &amp; Time as soon as possible:
+                  </p>
+                  <div className="flex flex-wrap gap-2 mt-2">
+                    {pendingInterviewCandidates.map((cand) => (
+                      <button
+                        key={cand.id}
+                        type="button"
+                        onClick={() =>
+                          setInterviewModal({
+                            candidate: cand,
+                            interview_date: new Date().toISOString().split('T')[0],
+                            interview_time: '11:00',
+                            panel: 'Management / Admin Panel',
+                            feedback: '',
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg text-[11px] font-bold transition"
+                      >
+                        <Calendar size={11} />
+                        Schedule: {cand.full_name} ({cand.position})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-7 gap-3 overflow-x-auto pb-4">
             {stages.map((st) => {
-              const stageCandidates = filteredCandidates.filter((c) => c.current_stage === st.key);
+              const stageCandidates = filteredCandidates.filter((c) =>
+                st.key === 'interview_scheduled' ? isInInterviewStage(c.current_stage) : c.current_stage === st.key
+              );
               return (
-                <div key={st.key} className="bg-slate-50 rounded-xl p-3 border border-slate-200/80 min-w-[150px] flex flex-col justify-between">
+                <div key={st.key} className="bg-slate-50 rounded-xl p-3 border border-slate-200/80 min-w-[165px] flex flex-col justify-between">
                   <div>
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">{st.label}</span>
@@ -425,44 +585,217 @@ export const HiringPage: React.FC = () => {
                     </div>
 
                     <div className="space-y-2 mt-2">
-                      {stageCandidates.map((cand) => (
-                        <div
-                          key={cand.id}
-                          className="p-2.5 bg-white rounded-lg border border-slate-200 shadow-xs hover:border-teal-500 transition text-xs space-y-1"
-                        >
-                          <p className="font-bold text-slate-900">{cand.full_name}</p>
-                          <span className="inline-block px-1.5 py-0.5 rounded text-[10px] bg-slate-100 text-slate-600 font-medium">
-                            {cand.position}
-                          </span>
-                          <span className="block text-[10px] text-slate-400 capitalize">
-                            Source: {cand.source_type}
-                          </span>
-                          {cand.cv_url && (
-                            <a
-                              href={cand.cv_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-600 hover:text-teal-700 hover:underline pt-0.5"
-                            >
-                              <FileText size={10} /> View CV <ExternalLink size={9} />
-                            </a>
-                          )}
+                      {stageCandidates.map((cand) => {
+                        const scheduledIv = getScheduledInterview(cand);
+                        const needsScheduling =
+                          (cand.current_stage === 'interview_scheduled' || cand.current_stage === 'interview_completed') &&
+                          !scheduledIv;
 
-                          {/* Quick stage transition button */}
-                          <div className="pt-2 border-t border-slate-100 flex justify-end">
-                            <select
-                              value={cand.current_stage}
-                              onChange={(e) => handleStageChange(cand.id, e.target.value)}
-                              className="text-[10px] bg-slate-50 border border-slate-200 rounded px-1 py-0.5"
-                            >
-                              {stages.map((s) => (
-                                <option key={s.key} value={s.key}>{s.label}</option>
-                              ))}
-                              <option value="rejected">Rejected</option>
-                            </select>
+                        return (
+                          <div
+                            key={cand.id}
+                            className={`p-2.5 bg-white rounded-lg border shadow-xs transition text-xs space-y-1.5 ${
+                              needsScheduling
+                                ? 'border-rose-300 ring-1 ring-rose-200'
+                                : cand.current_stage === 'on_hold'
+                                ? 'border-amber-300'
+                                : 'border-slate-200 hover:border-teal-500'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-1">
+                              <p className="font-bold text-slate-900 leading-tight">{cand.full_name}</p>
+                              {cand.current_stage === 'on_hold' && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-extrabold uppercase shrink-0">
+                                  Hold
+                                </span>
+                              )}
+                            </div>
+
+                            <span className="inline-block px-1.5 py-0.5 rounded text-[10px] bg-slate-100 text-slate-600 font-medium">
+                              {cand.position}
+                            </span>
+
+                            <span className="block text-[10px] text-slate-400 capitalize">
+                              Source: {cand.source_type}
+                            </span>
+
+                            {cand.expected_compensation && (
+                              <div className="text-[10px] font-semibold text-slate-700 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-100 inline-flex items-center gap-1">
+                                <IndianRupee size={9} className="text-teal-600" />
+                                CTC: {cand.expected_compensation}
+                              </div>
+                            )}
+
+                            {cand.cv_url && (
+                              <a
+                                href={cand.cv_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-600 hover:text-teal-700 hover:underline pt-0.5"
+                              >
+                                <FileText size={10} /> View CV <ExternalLink size={9} />
+                              </a>
+                            )}
+
+                            {/* Scheduled Interview Display */}
+                            {isInInterviewStage(cand.current_stage) && scheduledIv && (
+                              <div className="p-1.5 bg-teal-50/70 border border-teal-200 rounded text-[10px] text-teal-900 space-y-0.5">
+                                <div className="font-bold flex items-center gap-1">
+                                  <Calendar size={10} />
+                                  {scheduledIv.interview_date}
+                                  {scheduledIv.interview_time ? ` • ${scheduledIv.interview_time}` : ''}
+                                </div>
+                                {scheduledIv.panel && (
+                                  <div className="text-[9px] text-teal-700 truncate">Panel: {scheduledIv.panel}</div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Urgent Alert if Interview NOT scheduled yet */}
+                            {needsScheduling && (
+                              <div className="p-1.5 bg-rose-50 border border-rose-200 rounded text-[10px] text-rose-800 font-semibold flex items-center gap-1">
+                                <AlertTriangle size={10} className="text-rose-600 shrink-0" />
+                                Schedule Date &amp; Time!
+                              </div>
+                            )}
+
+                            {/* Step-by-step stage actions */}
+                            <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                              {cand.current_stage === 'source' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStageChange(cand, 'cv_received')}
+                                  className="w-full py-1 px-2 bg-slate-900 hover:bg-slate-800 text-white rounded text-[10px] font-semibold flex items-center justify-center gap-1 transition"
+                                >
+                                  Move to 2. CV Received <ArrowRight size={10} />
+                                </button>
+                              )}
+
+                              {cand.current_stage === 'cv_received' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStageChange(cand, 'screening')}
+                                  className="w-full py-1 px-2 bg-slate-900 hover:bg-slate-800 text-white rounded text-[10px] font-semibold flex items-center justify-center gap-1 transition"
+                                >
+                                  Move to 3. Screening <ArrowRight size={10} />
+                                </button>
+                              )}
+
+                              {cand.current_stage === 'screening' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStageChange(cand, 'interview_scheduled')}
+                                  className="w-full py-1 px-2 bg-teal-600 hover:bg-teal-700 text-white rounded text-[10px] font-semibold flex items-center justify-center gap-1 transition"
+                                >
+                                  Move to 4. Interview <ArrowRight size={10} />
+                                </button>
+                              )}
+
+                              {isInInterviewStage(cand.current_stage) && (
+                                <div className="space-y-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setInterviewModal({
+                                        candidate: cand,
+                                        interview_date: scheduledIv?.interview_date || new Date().toISOString().split('T')[0],
+                                        interview_time: scheduledIv?.interview_time || '11:00',
+                                        panel: scheduledIv?.panel || 'Management / Admin Panel',
+                                        feedback: scheduledIv?.feedback || '',
+                                      })
+                                    }
+                                    className={`w-full py-1 px-2 rounded text-[10px] font-bold flex items-center justify-center gap-1 transition ${
+                                      needsScheduling
+                                        ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                    }`}
+                                  >
+                                    <Calendar size={10} />
+                                    {scheduledIv ? 'Reschedule Interview' : 'Schedule Date & Time'}
+                                  </button>
+
+                                  {scheduledIv && (
+                                    isAdminOrMgmt ? (
+                                      <div className="grid grid-cols-3 gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setDecisionModal({ candidate: cand, decision: 'selected', feedback: '' })
+                                          }
+                                          className="py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold transition"
+                                        >
+                                          Final
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setDecisionModal({ candidate: cand, decision: 'on_hold', feedback: '' })
+                                          }
+                                          className="py-1 bg-amber-500 hover:bg-amber-600 text-white rounded text-[10px] font-bold transition"
+                                        >
+                                          Hold
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setDecisionModal({ candidate: cand, decision: 'rejected', feedback: '' })
+                                          }
+                                          className="py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-[10px] font-bold transition"
+                                        >
+                                          Reject
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <div className="text-[10px] text-center py-1 px-1.5 bg-slate-100 text-slate-600 rounded font-semibold flex items-center justify-center gap-1">
+                                        <ShieldCheck size={10} className="text-teal-600" />
+                                        Awaiting Mgmt / Admin Approval
+                                      </div>
+                                    )
+                                  )}
+                                </div>
+                              )}
+
+                              {cand.current_stage === 'selected' && (
+                                isAdminOrMgmt ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStageChange(cand, 'offer_released')}
+                                    className="w-full py-1 px-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-semibold flex items-center justify-center gap-1 transition"
+                                  >
+                                    Move to 6. Offer <ArrowRight size={10} />
+                                  </button>
+                                ) : (
+                                  <div className="text-[10px] text-center py-1 bg-slate-100 text-slate-500 rounded font-medium">
+                                    Admin / Mgmt Approval Required
+                                  </div>
+                                )
+                              )}
+
+                              {cand.current_stage === 'offer_released' && (
+                                isAdminOrMgmt ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStageChange(cand, 'joined')}
+                                    className="w-full py-1 px-2 bg-teal-600 hover:bg-teal-700 text-white rounded text-[10px] font-semibold flex items-center justify-center gap-1 transition"
+                                  >
+                                    Move to 7. Joined <ArrowRight size={10} />
+                                  </button>
+                                ) : (
+                                  <div className="text-[10px] text-center py-1 bg-slate-100 text-slate-500 rounded font-medium">
+                                    Admin / Mgmt Approval Required
+                                  </div>
+                                )
+                              )}
+
+                              {cand.current_stage === 'joined' && (
+                                <div className="text-[10px] text-center py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded font-bold flex items-center justify-center gap-1">
+                                  <CheckCircle2 size={10} /> Joined
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -1027,6 +1360,193 @@ export const HiringPage: React.FC = () => {
                   className="px-4 py-1.5 bg-slate-900 text-white rounded-lg font-semibold hover:bg-slate-800"
                 >
                   Save Conference
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Salary Expectations Modal (CV Received -> Screening / Screening -> Interview) */}
+      {salaryModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
+            <h2 className="text-base font-bold text-slate-900 mb-1 flex items-center gap-2">
+              <IndianRupee size={16} className="text-teal-600" />
+              Salary Expectations Required
+            </h2>
+            <p className="text-xs text-slate-500 mb-4">
+              Enter expected compensation for <strong>{salaryModal.candidate.full_name}</strong> ({salaryModal.candidate.position}) before proceeding to{' '}
+              <strong>{salaryModal.targetStage === 'screening' ? '3. Screening' : '4. Interview'}</strong>.
+            </p>
+            <form onSubmit={handleSalaryModalSubmit} className="space-y-3 text-xs">
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Expected Salary / CTC *</label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  placeholder="e.g. 24 LPA or 18-22 LPA"
+                  value={salaryModal.expected_compensation}
+                  onChange={(e) =>
+                    setSalaryModal({ ...salaryModal, expected_compensation: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setSalaryModal(null)}
+                  className="px-3 py-1.5 border rounded-lg text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={workflowSubmitting || !salaryModal.expected_compensation.trim()}
+                  className="px-4 py-1.5 bg-slate-900 text-white rounded-lg font-semibold hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {workflowSubmitting ? 'Saving...' : 'Save & Proceed'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Schedule Interview Date & Time Modal */}
+      {interviewModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
+            <h2 className="text-base font-bold text-slate-900 mb-1 flex items-center gap-2">
+              <Calendar size={16} className="text-teal-600" />
+              Schedule Candidate Interview
+            </h2>
+            <p className="text-xs text-slate-500 mb-4">
+              Set Interview Date &amp; Time for <strong>{interviewModal.candidate.full_name}</strong> ({interviewModal.candidate.position}).
+            </p>
+            <form onSubmit={handleScheduleInterviewSubmit} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Interview Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={interviewModal.interview_date}
+                    onChange={(e) =>
+                      setInterviewModal({ ...interviewModal, interview_date: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Interview Time *</label>
+                  <input
+                    type="time"
+                    required
+                    value={interviewModal.interview_time}
+                    onChange={(e) =>
+                      setInterviewModal({ ...interviewModal, interview_time: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border rounded-lg"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Interview Panel</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Mr. Abhishek, Ms. Vedahai"
+                  value={interviewModal.panel}
+                  onChange={(e) => setInterviewModal({ ...interviewModal, panel: e.target.value })}
+                  className="w-full px-3 py-2 border rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Interview Notes / Round Info</label>
+                <textarea
+                  rows={2}
+                  placeholder="Meeting link, round details, or focus areas..."
+                  value={interviewModal.feedback}
+                  onChange={(e) =>
+                    setInterviewModal({ ...interviewModal, feedback: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setInterviewModal(null)}
+                  className="px-3 py-1.5 border rounded-lg text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={workflowSubmitting}
+                  className="px-4 py-1.5 bg-teal-600 text-white rounded-lg font-semibold hover:bg-teal-700 disabled:opacity-50"
+                >
+                  {workflowSubmitting ? 'Scheduling...' : 'Confirm Schedule'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Admin / Management Final / Hold / Reject Modal */}
+      {decisionModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
+            <h2 className="text-base font-bold text-slate-900 mb-1 flex items-center gap-2">
+              <ShieldCheck size={16} className="text-teal-600" />
+              Confirm Interview Decision:{' '}
+              <span className="uppercase">
+                {decisionModal.decision === 'selected'
+                  ? 'Final (Select)'
+                  : decisionModal.decision === 'on_hold'
+                  ? 'Hold'
+                  : 'Reject'}
+              </span>
+            </h2>
+            <p className="text-xs text-slate-500 mb-4">
+              Candidate: <strong>{decisionModal.candidate.full_name}</strong> ({decisionModal.candidate.position})
+            </p>
+            <form onSubmit={handleDecisionSubmit} className="space-y-3 text-xs">
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Management Feedback / Remarks</label>
+                <textarea
+                  rows={3}
+                  placeholder="Enter evaluation notes or decision reason..."
+                  value={decisionModal.feedback}
+                  onChange={(e) =>
+                    setDecisionModal({ ...decisionModal, feedback: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setDecisionModal(null)}
+                  className="px-3 py-1.5 border rounded-lg text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={workflowSubmitting}
+                  className={`px-4 py-1.5 text-white rounded-lg font-bold disabled:opacity-50 ${
+                    decisionModal.decision === 'selected'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : decisionModal.decision === 'on_hold'
+                      ? 'bg-amber-500 hover:bg-amber-600'
+                      : 'bg-rose-600 hover:bg-rose-700'
+                  }`}
+                >
+                  {workflowSubmitting ? 'Saving...' : 'Confirm Decision'}
                 </button>
               </div>
             </form>

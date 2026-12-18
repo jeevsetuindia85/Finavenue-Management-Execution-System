@@ -202,6 +202,17 @@ export const api = {
     const res = await apiClient.post(`/hiring/candidates/${candidateId}/interviews`, data);
     return res.data;
   },
+  async decideCandidateInterview(
+    candidateId: string,
+    decision: 'selected' | 'on_hold' | 'rejected',
+    feedback?: string
+  ): Promise<Candidate> {
+    const res = await apiClient.post<Candidate>(`/hiring/candidates/${candidateId}/decision`, {
+      decision,
+      feedback,
+    });
+    return res.data;
+  },
   async getReferences(): Promise<ProfessionalReference[]> {
     const res = await apiClient.get<ProfessionalReference[]>('/hiring/references');
     return res.data;

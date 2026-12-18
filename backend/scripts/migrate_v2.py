@@ -39,9 +39,11 @@ def run_migration(db_path: str):
     add_col_if_missing('activities', 'approved_at', "DATETIME")
     add_col_if_missing('activities', 'approved_by', "VARCHAR(36)")
 
-    # 2b. Enhance candidates table with CV attachment metadata
+    # 2b. Enhance candidates & candidate_interviews tables
     add_col_if_missing('candidates', 'cv_filename', "VARCHAR(255)")
     add_col_if_missing('candidates', 'cv_url', "VARCHAR(500)")
+    add_col_if_missing('candidate_interviews', 'interview_time', "VARCHAR(30)")
+    add_col_if_missing('candidate_interviews', 'status', "VARCHAR(30) DEFAULT 'scheduled'")
 
     # 3. Create task_attachments table if not exists
     cursor.execute("""

@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Optional, List, Any
+from typing import Optional, List, Any, Literal
 from pydantic import BaseModel, Field
 
 # Agency
@@ -51,13 +51,19 @@ class HiringAgencyOut(HiringAgencyBase):
 # Candidate Interview
 class CandidateInterviewBase(BaseModel):
     interview_date: Optional[date] = None
+    interview_time: Optional[str] = None
     panel: Optional[str] = None
     outcome: Optional[str] = None
     feedback: Optional[str] = None
     next_round: Optional[str] = None
+    status: Optional[str] = "scheduled"
 
 class CandidateInterviewCreate(CandidateInterviewBase):
-    candidate_id: str
+    candidate_id: Optional[str] = None
+
+class CandidateDecisionRequest(BaseModel):
+    decision: Literal["selected", "on_hold", "rejected"]
+    feedback: Optional[str] = None
 
 class CandidateInterviewOut(CandidateInterviewBase):
     id: str

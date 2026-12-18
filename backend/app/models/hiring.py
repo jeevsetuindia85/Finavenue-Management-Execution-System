@@ -55,10 +55,12 @@ class CandidateInterview(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     candidate_id: Mapped[str] = mapped_column(String(36), ForeignKey("candidates.id"), nullable=False)
     interview_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    interview_time: Mapped[str | None] = mapped_column(String(30), nullable=True)
     panel: Mapped[str | None] = mapped_column(Text, nullable=True)
     outcome: Mapped[str | None] = mapped_column(String(100), nullable=True)
     feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
     next_round: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="scheduled")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     candidate = relationship("Candidate", back_populates="interviews")

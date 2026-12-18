@@ -13,7 +13,7 @@ from app.models.user import User
 from app.models.calendar import GoogleCalendarConnection, CalendarEventMapping
 from app.models.activity import Activity
 from app.models.review import WeeklyReview
-from app.models.hiring import CandidateInterview, Conference
+from app.models.hiring import CandidateInterview, Candidate, Conference
 from app.models.expansion import SiteVisit
 from app.schemas.calendar import (
     GoogleCalendarConnectionOut, CalendarEventCreate, CalendarEventOut, SyncResultOut
@@ -218,6 +218,36 @@ async def list_calendar_events(
             google_event_id=f"g_event_visit_{visit.id[:8]}",
             sync_status="synced"
         ))
+
+    # 5. Candidate Interviews
+    if not entity_type or entity_type == "interview":
+        iv_res = await db.execute(
+            select(CandidateInterview, Candidate)
+            .join(Candidate, CandidateInterview.candidate_id == Candidate.id)
+            .where(CandidateInterview.interview_date.is_not(None))
+        )
+        for iv, cand in iv_res.all():
+            d = iv.interview_date
+            hour, minute = 11, 0
+            if iv.interview_time and ":" in iv.interview_time:
+                try:
+                    parts = iv.interview_time.strip().split(":")
+                    hour = max(0, min(23, int(parts[0])))
+                    minute = max(0, min(59, int(parts[1][:2])))
+                except Exception:
+                    hour, minute = 11, 0
+            start_dt = datetime.combine(d, datetime.min.time().replace(hour=hour, minute=minute))
+            events.append(CalendarEventOut(
+                id=f"iv-{iv.id}",
+                title=f"Interview: {cand.full_name} ({cand.position})",
+                description=f"Time: {iv.interview_time or '11:00'} | Panel: {iv.panel or 'Hiring Panel'} | Status: {iv.status}",
+                start_time=start_dt,
+                end_time=start_dt + timedelta(hours=1),
+                entity_type="interview",
+                entity_id=cand.id,
+                google_event_id=f"g_event_iv_{iv.id[:8]}",
+                sync_status="synced"
+            ))
         
     return sorted(events, key=lambda e: e.start_time)
 

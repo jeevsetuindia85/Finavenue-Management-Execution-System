@@ -177,6 +177,25 @@ async def get_executive_dashboard(
             related_entity_type="hiring_agency",
             related_entity_id=ag.id,
         ))
+
+    # Candidates in Interview stage without a scheduled Date & Time
+    int_cands_res = await db.execute(
+        select(Candidate)
+        .options(selectinload(Candidate.interviews))
+        .where(Candidate.current_stage.in_(["interview_scheduled", "interview_completed"]))
+    )
+    for cand in int_cands_res.scalars().all():
+        has_date = any(iv.interview_date is not None for iv in (cand.interviews or []))
+        if not has_date:
+            alerts.append(AlertItem(
+                id=f"interview-pending-{cand.id}",
+                type="hiring_interview_pending",
+                severity="red",
+                title="Urgent: Schedule Candidate Interview",
+                message=f"{cand.full_name} ({cand.position}) moved to Interview — schedule Date & Time urgently!",
+                related_entity_type="candidate",
+                related_entity_id=cand.id,
+            ))
     
     # Unread notifications as alerts
     notif_q = await db.execute(
@@ -186,7 +205,7 @@ async def get_executive_dashboard(
     )
     for n in notif_q.scalars().all():
         severity = "amber"
-        if "overdue" in n.type or "missed" in n.type:
+        if "overdue" in n.type or "missed" in n.type or "hiring_interview_pending" in n.type:
             severity = "red"
         alerts.append(AlertItem(
             id=n.id,

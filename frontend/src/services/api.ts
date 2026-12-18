@@ -290,6 +290,54 @@ export const api = {
     return res.data;
   },
 
+  // India AIF & PMS Research Database
+  async getMarketFunds(params?: {
+    fund_type?: string;
+    category?: string;
+    strategy?: string;
+    min_aum?: number;
+    max_aum?: number;
+    min_vintage?: number;
+    sort_period?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  }) {
+    const res = await apiClient.get('/market-funds/', { params });
+    return res.data;
+  },
+  async getMarketFundDetail(fundId: string) {
+    const res = await apiClient.get(`/market-funds/${fundId}`);
+    return res.data;
+  },
+  async createMarketFund(data: any) {
+    const res = await apiClient.post('/market-funds/', data);
+    return res.data;
+  },
+  async syncMarketFunds(includeAifs = true) {
+    const res = await apiClient.post('/market-funds/sync', null, {
+      params: { include_aifs: includeAifs },
+    });
+    return res.data;
+  },
+  async compareMarketFunds(ids: string[]) {
+    const res = await apiClient.get('/market-funds/compare/batch', {
+      params: { ids: ids.join(',') },
+    });
+    return res.data;
+  },
+  async uploadFundDocument(fundId: string, file: File, docType: string, title?: string, reportingDate?: string) {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('doc_type', docType);
+    if (title) formData.append('title', title);
+    if (reportingDate) formData.append('reporting_date', reportingDate);
+    const res = await apiClient.post(`/market-funds/${fundId}/documents`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return res.data;
+  },
+
   // Weekly Reviews
   async getReviews(): Promise<WeeklyReview[]> {
     const res = await apiClient.get<WeeklyReview[]>('/reviews/');

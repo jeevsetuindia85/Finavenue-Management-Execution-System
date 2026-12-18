@@ -316,6 +316,111 @@ export interface Product {
   created_at: string;
 }
 
+export interface FundDocument {
+  id: string;
+  fund_id: string;
+  doc_type: string;
+  title: string;
+  file_name?: string;
+  file_url?: string;
+  source_url?: string;
+  reporting_date?: string;
+  uploaded_by?: string;
+  created_at: string;
+}
+
+export interface FundSnapshotHistory {
+  id: string;
+  fund_id: string;
+  reporting_period: string;
+  aum_cr?: number;
+  return_1m?: number;
+  return_3m?: number;
+  return_6m?: number;
+  return_1y?: number;
+  return_3y?: number;
+  return_5y?: number;
+  return_itd?: number;
+  benchmark_1y?: number;
+  benchmark_3y?: number;
+  benchmark_5y?: number;
+  source_name?: string;
+  captured_at: string;
+}
+
+export interface MarketFund {
+  id: string;
+  fund_type: 'PMS' | 'AIF';
+  external_id?: string;
+  name: string;
+  amc_name: string;
+  fund_manager?: string;
+  launch_date?: string;
+  vintage_years?: number;
+  category: string;
+  strategy?: string;
+  aum_cr?: number;
+  min_investment?: string;
+  fee_structure?: string;
+  benchmark_name?: string;
+  purpose_summary?: string;
+  registration_number?: string;
+
+  return_1m?: number;
+  return_3m?: number;
+  return_6m?: number;
+  return_12m?: number;
+  return_ytd?: number;
+  return_1y?: number;
+  return_2y?: number;
+  return_3y?: number;
+  return_4y?: number;
+  return_5y?: number;
+  return_itd?: number;
+
+  post_tax_1y?: number;
+  post_tax_3y?: number;
+  post_tax_5y?: number;
+  post_tax_itd?: number;
+
+  benchmark_1m?: number;
+  benchmark_3m?: number;
+  benchmark_6m?: number;
+  benchmark_1y?: number;
+  benchmark_2y?: number;
+  benchmark_3y?: number;
+  benchmark_4y?: number;
+  benchmark_5y?: number;
+  benchmark_itd?: number;
+
+  sector_allocation_json?: string;
+  market_cap_json?: string;
+  top_holdings_json?: string;
+  cash_position_pct?: number;
+  top10_concentration_pct?: number;
+  turnover_ratio_1y?: string;
+
+  reporting_period?: string;
+  data_source_name?: string;
+  data_source_url?: string;
+  details_enriched?: number;
+  last_updated_at: string;
+}
+
+export interface MarketFundDetail extends MarketFund {
+  documents: FundDocument[];
+  history_snapshots: FundSnapshotHistory[];
+}
+
+export interface MarketFundListResponse {
+  items: MarketFund[];
+  total: number;
+  pms_count: number;
+  aif_count: number;
+  last_sync_at?: string;
+  latest_reporting_period?: string;
+}
+
 export interface CalendarEvent {
   id: string;
   title: string;

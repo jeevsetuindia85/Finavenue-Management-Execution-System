@@ -15,8 +15,10 @@ import {
 } from 'lucide-react';
 import { Product, ProductMilestone } from '../types';
 import { api } from '../services/api';
+import { MarketFundsResearch } from '../components/products/MarketFundsResearch';
 
 export const ProductsPage: React.FC = () => {
+  const [activeView, setActiveView] = useState<'market_funds' | 'milestones'>('market_funds');
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
@@ -121,20 +123,47 @@ export const ProductsPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            GOAL 03: Product Development & Launch
+            GOAL 03: Product Development &amp; Launch
           </h1>
           <p className="text-sm text-slate-500">
-            End-to-end development milestone tracking for PMS, CAT II AIF, and CAT III initiatives
+            India&apos;s SEBI-registered AIF &amp; PMS research database + end-to-end launch milestone tracking
           </p>
         </div>
-        <button
-          onClick={() => setShowProductModal(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 transition shadow-xs"
-        >
-          <Plus size={14} /> Add Product Initiative
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex bg-slate-100 p-1 rounded-xl text-xs font-bold">
+            <button
+              onClick={() => setActiveView('market_funds')}
+              className={`px-3 py-1.5 rounded-lg transition ${
+                activeView === 'market_funds' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              India&apos;s Top AIFs &amp; PMS
+            </button>
+            <button
+              onClick={() => setActiveView('milestones')}
+              className={`px-3 py-1.5 rounded-lg transition ${
+                activeView === 'milestones' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Launch Milestones ({products.length})
+            </button>
+          </div>
+
+          {activeView === 'milestones' && (
+            <button
+              onClick={() => setShowProductModal(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 transition shadow-xs"
+            >
+              <Plus size={14} /> Add Product Initiative
+            </button>
+          )}
+        </div>
       </div>
 
+      {activeView === 'market_funds' ? (
+        <MarketFundsResearch />
+      ) : (
+        <>
       {/* Product Selection Tabs */}
       <div className="flex items-center gap-3 overflow-x-auto pb-1">
         {products.map((prod) => {
@@ -447,6 +476,8 @@ export const ProductsPage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

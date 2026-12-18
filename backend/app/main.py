@@ -1,4 +1,6 @@
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+import asyncio
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -6,11 +8,31 @@ from fastapi.responses import FileResponse, JSONResponse
 import os
 
 from app.core.config import settings
-from app.core.database import init_db
+from app.core.database import init_db, AsyncSessionLocal
 from app.api import (
     auth, users, goals, activities, dashboard, reviews,
-    hiring, expansion, products, calendar, notifications, reports, audit
+    hiring, expansion, products, market_funds, calendar, notifications, reports, audit
 )
+
+async def _monthly_fund_sync_check():
+    """Run monthly background refresh from APMI India & SEBI if data is >30 days old or empty."""
+    try:
+        from sqlalchemy import select
+        from app.models.product import MarketFund
+        from app.services.fund_sync_service import sync_market_funds
+
+        async with AsyncSessionLocal() as db:
+            row = (await db.execute(select(MarketFund.last_updated_at).order_by(MarketFund.last_updated_at.desc()).limit(1))).first()
+            needs_sync = row is None or (
+                row[0] is not None and (
+                    (row[0].replace(tzinfo=timezone.utc) if row[0].tzinfo is None else row[0])
+                    < datetime.now(timezone.utc) - timedelta(days=30)
+                )
+            )
+            if needs_sync:
+                await sync_market_funds(db, include_aifs=True)
+    except Exception as e:
+        print(f"Monthly market fund sync notice: {e}", flush=True)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -29,6 +51,7 @@ async def lifespan(app: FastAPI):
         await seed()
     except Exception as e:
         print(f"Startup seed notice: {e}")
+    asyncio.create_task(_monthly_fund_sync_check())
     yield
     # Shutdown
     pass
@@ -58,6 +81,7 @@ app.include_router(reviews.router, prefix=settings.API_V1_PREFIX)
 app.include_router(hiring.router, prefix=settings.API_V1_PREFIX)
 app.include_router(expansion.router, prefix=settings.API_V1_PREFIX)
 app.include_router(products.router, prefix=settings.API_V1_PREFIX)
+app.include_router(market_funds.router, prefix=settings.API_V1_PREFIX)
 app.include_router(calendar.router, prefix=settings.API_V1_PREFIX)
 app.include_router(notifications.router, prefix=settings.API_V1_PREFIX)
 app.include_router(reports.router, prefix=settings.API_V1_PREFIX)

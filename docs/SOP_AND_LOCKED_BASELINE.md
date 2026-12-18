@@ -59,7 +59,9 @@
      - `4. Interview`: Schedule Date & Time (`POST /hiring/candidates/{id}/interviews`, synced to Calendar and auto-completes the pending scheduling task). Only **after** Interview Date & Time are scheduled can **Management / Admin** (`admin`, `management`) make the **Final (`selected`) / Hold (`on_hold`) / Reject (`rejected`)** decision (`POST /hiring/candidates/{id}/decision`).
      - `5. Selected` -> `6. Offer` -> `7. Joined` (Management / Admin approval only).
 3. **Interactive Notifications (`Header.tsx`):** Clicking any notification routes directly to the relevant page (`/admin/tasks?status=under_review`, `/hiring`, `/expansion`, `/reviews`, etc.).
-4. **Reports & Google Calendar:** Excel/CSV/PDF exports and linked Google Calendar sync preserved intact.
+4. **Reports, Product Development & Google Calendar:**
+   * Excel/CSV/PDF exports and linked Google Calendar sync preserved intact.
+   * **Product Development & Launch (`/products`):** Preserves all Product Launch Milestones (`CAT II AIF – Growth Fund`, `Discretionary PMS`, `+ Add Product Initiative`) AND provides **India's Top AIFs & PMS Research Database** (`/api/v1/market-funds`) synced monthly from official APMI India PMS disclosures and SEBI AIF registry, with Performance Dashboard (1M–ITD, Benchmark TRI, Excess Alpha), Sector/Market Cap/Top 10 Holdings, Side-by-Side Comparison, Historical Snapshots, and manual **Upload Documents** (PPM/Factsheets with PDF auto-extraction; missing figures strictly flagged `"Undisclosed"`).
 
 ---
 

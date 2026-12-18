@@ -44,7 +44,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { name: 'My Dashboard', path: '/', icon: LayoutDashboard },
         { name: 'My Tasks', path: '/my-tasks', icon: ListTodo },
         { name: 'My Submissions', path: '/my-submissions', icon: Send },
+        { name: 'Goals & Strategy', path: '/goals', icon: Target },
+        { name: 'All Activities', path: '/activities', icon: CheckSquare },
+        { name: 'Hiring Management', path: '/hiring', icon: UserPlus },
+        { name: 'Office Expansion', path: '/expansion', icon: Building2 },
+        { name: 'Product Development', path: '/products', icon: Layers },
+        { name: 'Weekly Reviews', path: '/reviews', icon: CalendarCheck2 },
         { name: 'Calendar', path: '/calendar', icon: Calendar },
+        { name: 'Reports & Analytics', path: '/reports', icon: FileBarChart },
         { name: 'My Profile', path: '/my-profile', icon: UserCheck },
       ]
     : isAdminOrMgmt

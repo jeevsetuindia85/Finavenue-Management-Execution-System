@@ -226,35 +226,14 @@ export const App: React.FC = () => {
                       element={isAdminOrMgmt ? <SettingsPage /> : <Navigate to="/" replace />}
                     />
 
-                    {/* Management & Goal Tracking Routes */}
-                    <Route
-                      path="/goals"
-                      element={!isEmployee ? <GoalsPage /> : <Navigate to="/" replace />}
-                    />
-                    <Route
-                      path="/activities"
-                      element={!isEmployee ? <ActivitiesPage /> : <Navigate to="/" replace />}
-                    />
-                    <Route
-                      path="/hiring"
-                      element={!isEmployee ? <HiringPage /> : <Navigate to="/" replace />}
-                    />
-                    <Route
-                      path="/expansion"
-                      element={!isEmployee ? <ExpansionPage /> : <Navigate to="/" replace />}
-                    />
-                    <Route
-                      path="/products"
-                      element={!isEmployee ? <ProductsPage /> : <Navigate to="/" replace />}
-                    />
-                    <Route
-                      path="/reviews"
-                      element={!isEmployee ? <ReviewsPage /> : <Navigate to="/" replace />}
-                    />
-                    <Route
-                      path="/reports"
-                      element={!isEmployee ? <ReportsPage /> : <Navigate to="/" replace />}
-                    />
+                    {/* Management & Goal Tracking Routes (accessible to Team Members, Coordinators, Goal Owners, Management & Admin) */}
+                    <Route path="/goals" element={<GoalsPage />} />
+                    <Route path="/activities" element={<ActivitiesPage />} />
+                    <Route path="/hiring" element={<HiringPage />} />
+                    <Route path="/expansion" element={<ExpansionPage />} />
+                    <Route path="/products" element={<ProductsPage />} />
+                    <Route path="/reviews" element={<ReviewsPage />} />
+                    <Route path="/reports" element={<ReportsPage />} />
 
                     {/* Fallback */}
                     <Route path="*" element={<Navigate to="/" replace />} />

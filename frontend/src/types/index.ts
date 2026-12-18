@@ -177,8 +177,21 @@ export interface Candidate {
   joining_date?: string;
   assigned_recruiter_id?: string;
   remarks?: string;
+  cv_filename?: string;
+  cv_url?: string;
   created_at: string;
   interviews?: CandidateInterview[];
+}
+
+export interface CVParseResult {
+  full_name?: string;
+  email?: string;
+  phone?: string;
+  expected_compensation?: string;
+  remarks?: string;
+  cv_filename: string;
+  cv_url: string;
+  extracted_text_preview?: string;
 }
 
 export interface ProfessionalReference {

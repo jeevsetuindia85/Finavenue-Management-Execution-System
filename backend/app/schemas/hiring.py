@@ -81,6 +81,8 @@ class CandidateBase(BaseModel):
     joining_date: Optional[date] = None
     assigned_recruiter_id: Optional[str] = None
     remarks: Optional[str] = None
+    cv_filename: Optional[str] = None
+    cv_url: Optional[str] = None
 
 class CandidateCreate(CandidateBase):
     pass
@@ -98,6 +100,8 @@ class CandidateUpdate(BaseModel):
     joining_date: Optional[date] = None
     assigned_recruiter_id: Optional[str] = None
     remarks: Optional[str] = None
+    cv_filename: Optional[str] = None
+    cv_url: Optional[str] = None
 
 class CandidateOut(CandidateBase):
     id: str
@@ -107,6 +111,16 @@ class CandidateOut(CandidateBase):
 
     class Config:
         from_attributes = True
+
+class CVParseOut(BaseModel):
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    expected_compensation: Optional[str] = None
+    remarks: Optional[str] = None
+    cv_filename: str
+    cv_url: str
+    extracted_text_preview: Optional[str] = None
 
 # Professional Reference
 class ProfessionalReferenceBase(BaseModel):

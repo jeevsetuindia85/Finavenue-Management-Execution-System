@@ -12,7 +12,10 @@ import {
   ArrowRight,
   Filter,
   FileText,
-  Briefcase
+  Briefcase,
+  Upload,
+  Sparkles,
+  ExternalLink
 } from 'lucide-react';
 import {
   HiringAgency,
@@ -61,7 +64,11 @@ export const HiringPage: React.FC = () => {
     current_stage: 'cv_received',
     expected_compensation: '',
     remarks: '',
+    cv_filename: '',
+    cv_url: '',
   });
+  const [cvParsing, setCvParsing] = useState(false);
+  const [cvStatus, setCvStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const [newRef, setNewRef] = useState({
     contact_person: '',
@@ -117,12 +124,62 @@ export const HiringPage: React.FC = () => {
     }
   };
 
+  const openCandidateModal = () => {
+    setCvStatus(null);
+    setShowCandidateModal(true);
+  };
+
+  const handleCvFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCvParsing(true);
+    setCvStatus(null);
+    try {
+      const parsed = await api.parseCandidateCV(file);
+      setNewCandidate((prev) => ({
+        ...prev,
+        full_name: parsed.full_name || prev.full_name,
+        email: parsed.email || prev.email,
+        phone: parsed.phone || prev.phone,
+        expected_compensation: parsed.expected_compensation || prev.expected_compensation,
+        remarks: parsed.remarks || prev.remarks,
+        cv_filename: parsed.cv_filename || file.name,
+        cv_url: parsed.cv_url || '',
+        current_stage: 'cv_received',
+      }));
+      setCvStatus({
+        type: 'success',
+        message: `Details auto-filled from "${file.name}". Please verify and click Add Candidate.`,
+      });
+    } catch (err: any) {
+      setCvStatus({
+        type: 'error',
+        message: err?.response?.data?.detail || 'Could not parse CV file. You can still enter details manually.',
+      });
+    } finally {
+      setCvParsing(false);
+      e.target.value = '';
+    }
+  };
+
   const handleCreateCandidate = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       await api.createCandidate(newCandidate as any);
       setShowCandidateModal(false);
-      setNewCandidate({ full_name: '', email: '', phone: '', position: 'Senior Analyst', source_type: 'agency', current_stage: 'cv_received', expected_compensation: '', remarks: '' });
+      setCvStatus(null);
+      setNewCandidate({
+        full_name: '',
+        email: '',
+        phone: '',
+        position: 'Senior Analyst',
+        source_type: 'agency',
+        current_stage: 'cv_received',
+        expected_compensation: '',
+        remarks: '',
+        cv_filename: '',
+        cv_url: '',
+      });
       await fetchData();
     } catch (err) {
       console.error(err);
@@ -200,12 +257,20 @@ export const HiringPage: React.FC = () => {
         </div>
         <div className="flex items-center gap-2">
           {section === 'pipeline' && (
-            <button
-              onClick={() => setShowCandidateModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 transition"
-            >
-              <Plus size={14} /> Add Candidate
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={openCandidateModal}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-teal-600 text-white rounded-lg text-xs font-semibold hover:bg-teal-700 transition shadow-xs"
+              >
+                <Upload size={14} /> Upload CV (Auto-Fill)
+              </button>
+              <button
+                onClick={openCandidateModal}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 transition"
+              >
+                <Plus size={14} /> Add Candidate
+              </button>
+            </div>
           )}
           {section === 'agencies' && (
             <button
@@ -372,6 +437,16 @@ export const HiringPage: React.FC = () => {
                           <span className="block text-[10px] text-slate-400 capitalize">
                             Source: {cand.source_type}
                           </span>
+                          {cand.cv_url && (
+                            <a
+                              href={cand.cv_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-600 hover:text-teal-700 hover:underline pt-0.5"
+                            >
+                              <FileText size={10} /> View CV <ExternalLink size={9} />
+                            </a>
+                          )}
 
                           {/* Quick stage transition button */}
                           <div className="pt-2 border-t border-slate-100 flex justify-end">
@@ -559,27 +634,29 @@ export const HiringPage: React.FC = () => {
       {/* Candidate Modal */}
       {showCandidateModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
-            <h2 className="text-base font-bold text-slate-900 mb-4">Add Candidate to Pipeline</h2>
-            <form onSubmit={handleCreateCandidate} className="space-y-3 text-xs">
+          <div className="bg-white rounded-xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4">
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">Full Name *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Candidate full name"
-                  value={newCandidate.full_name}
-                  onChange={(e) => setNewCandidate({ ...newCandidate, full_name: e.target.value })}
-                  className="w-full px-3 py-2 border rounded-lg"
-                />
+                <h2 className="text-base font-bold text-slate-900">Add Candidate / Upload CV</h2>
+                <p className="text-[11px] text-slate-500">Select Target Position &amp; Source Type, then upload CV PDF to auto-fill details.</p>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowCandidateModal(false)}
+                className="text-slate-400 hover:text-slate-600 text-lg font-bold"
+              >
+                &times;
+              </button>
+            </div>
+            <form onSubmit={handleCreateCandidate} className="space-y-3 text-xs">
+              {/* Step 1: Required Position & Source Type */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold text-slate-700 block mb-1">Target Position</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Target Position *</label>
                   <select
                     value={newCandidate.position}
                     onChange={(e) => setNewCandidate({ ...newCandidate, position: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg"
+                    className="w-full px-3 py-2 border rounded-lg bg-white"
                   >
                     <option value="Senior Analyst">Senior Analyst</option>
                     <option value="Senior BD">Senior BD</option>
@@ -587,18 +664,70 @@ export const HiringPage: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="font-semibold text-slate-700 block mb-1">Source Type</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Source Type *</label>
                   <select
                     value={newCandidate.source_type}
                     onChange={(e) => setNewCandidate({ ...newCandidate, source_type: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg"
+                    className="w-full px-3 py-2 border rounded-lg bg-white"
                   >
                     <option value="agency">Agency</option>
                     <option value="network">Professional Network</option>
                     <option value="conference">Conference Lead</option>
+                    <option value="referral">Referral</option>
                     <option value="direct">Direct Sourcing</option>
                   </select>
                 </div>
+              </div>
+
+              {/* Step 2: CV Upload Auto-Extract Box */}
+              <div className="p-3.5 rounded-xl border-2 border-dashed border-teal-300 bg-teal-50/50">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Sparkles className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold text-slate-800">Upload CV (PDF / DOCX / TXT)</p>
+                      <p className="text-[11px] text-slate-500">
+                        Automatically extracts Name, Email, Phone, CTC &amp; Profile Summary
+                      </p>
+                    </div>
+                  </div>
+                  <label className={`px-3 py-1.5 rounded-lg font-semibold text-white cursor-pointer shrink-0 transition ${
+                    cvParsing ? 'bg-slate-400 cursor-wait' : 'bg-teal-600 hover:bg-teal-700'
+                  }`}>
+                    {cvParsing ? 'Reading CV...' : newCandidate.cv_filename ? 'Replace CV' : 'Choose CV'}
+                    <input
+                      type="file"
+                      accept=".pdf,.docx,.txt"
+                      disabled={cvParsing}
+                      onChange={handleCvFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {cvStatus && (
+                  <div className={`mt-2.5 p-2 rounded-lg text-[11px] font-medium flex items-center gap-1.5 ${
+                    cvStatus.type === 'success'
+                      ? 'bg-emerald-100/80 text-emerald-800 border border-emerald-200'
+                      : 'bg-rose-100/80 text-rose-800 border border-rose-200'
+                  }`}>
+                    {cvStatus.type === 'success' ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+                    <span>{cvStatus.message}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Step 3: Auto-filled / Editable Candidate Details */}
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Full Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Auto-filled from CV or enter manually"
+                  value={newCandidate.full_name}
+                  onChange={(e) => setNewCandidate({ ...newCandidate, full_name: e.target.value })}
+                  className="w-full px-3 py-2 border rounded-lg"
+                />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -632,6 +761,16 @@ export const HiringPage: React.FC = () => {
                   className="w-full px-3 py-2 border rounded-lg"
                 />
               </div>
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Extracted Profile / Remarks</label>
+                <textarea
+                  rows={2}
+                  placeholder="Experience, qualifications, LinkedIn, or notes..."
+                  value={newCandidate.remarks}
+                  onChange={(e) => setNewCandidate({ ...newCandidate, remarks: e.target.value })}
+                  className="w-full px-3 py-2 border rounded-lg"
+                />
+              </div>
               <div className="flex justify-end gap-2 pt-3">
                 <button
                   type="button"
@@ -642,7 +781,8 @@ export const HiringPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 bg-slate-900 text-white rounded-lg font-semibold hover:bg-slate-800"
+                  disabled={cvParsing}
+                  className="px-4 py-1.5 bg-slate-900 text-white rounded-lg font-semibold hover:bg-slate-800 disabled:opacity-50"
                 >
                   Add Candidate
                 </button>

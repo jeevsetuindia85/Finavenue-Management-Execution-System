@@ -42,6 +42,8 @@ class Candidate(Base):
     joining_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     assigned_recruiter_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id"), nullable=True)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cv_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    cv_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 

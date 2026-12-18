@@ -59,6 +59,19 @@ def is_valid_user_password(user: User, password: str) -> bool:
 
     return False
 
+def _is_account_locked(user: User) -> bool:
+    """Compare locked_until safely against UTC now, normalizing SQLite naive datetimes."""
+    if not user.locked_until:
+        return False
+    locked_until = user.locked_until
+    if locked_until.tzinfo is None:
+        locked_until = locked_until.replace(tzinfo=timezone.utc)
+    if locked_until > datetime.now(timezone.utc):
+        return True
+    user.locked_until = None
+    user.failed_login_attempts = 0
+    return False
+
 async def log_session_and_audit(db: AsyncSession, user: User, request: Request, action: str = "login"):
     client_ip = request.client.host if request.client else "unknown"
     user_agent = request.headers.get("user-agent", "unknown")[:250]
@@ -125,7 +138,7 @@ async def login(
         )
         
     # Check account lockout
-    if user.locked_until and user.locked_until > datetime.now(timezone.utc):
+    if _is_account_locked(user):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Account temporarily locked due to failed attempts. Please try again later."
@@ -212,7 +225,7 @@ async def login_json(
         )
         
     # Check account lockout
-    if user.locked_until and user.locked_until > datetime.now(timezone.utc):
+    if _is_account_locked(user):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Account temporarily locked due to repeated failed attempts. Please try again in 15 minutes."

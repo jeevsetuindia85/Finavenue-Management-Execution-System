@@ -184,6 +184,16 @@ export const api = {
     const res = await apiClient.post<Candidate>('/hiring/candidates', data);
     return res.data;
   },
+  async parseCandidateCV(file: File) {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await apiClient.post('/hiring/candidates/parse-cv', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+    return res.data;
+  },
   async updateCandidate(id: string, data: Partial<Candidate>): Promise<Candidate> {
     const res = await apiClient.patch<Candidate>(`/hiring/candidates/${id}`, data);
     return res.data;

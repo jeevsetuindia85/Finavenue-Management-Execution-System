@@ -1,10 +1,14 @@
+import os
+import re
+import uuid
 from datetime import date, timedelta
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile, File
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, func
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user, require_roles
 from app.models.user import User
@@ -13,8 +17,9 @@ from app.schemas.hiring import (
     HiringAgencyCreate, HiringAgencyUpdate, HiringAgencyOut,
     CandidateCreate, CandidateUpdate, CandidateOut, CandidateInterviewCreate, CandidateInterviewOut,
     ProfessionalReferenceCreate, ProfessionalReferenceUpdate, ProfessionalReferenceOut,
-    ConferenceCreate, ConferenceUpdate, ConferenceOut, HiringSummaryOut
+    ConferenceCreate, ConferenceUpdate, ConferenceOut, HiringSummaryOut, CVParseOut
 )
+from app.services.cv_parser import parse_cv_details
 
 router = APIRouter(prefix="/hiring", tags=["Hiring Management"])
 
@@ -115,6 +120,48 @@ async def list_candidates(
     query = query.order_by(Candidate.created_at.desc())
     result = await db.execute(query)
     return result.scalars().all()
+
+@router.post("/candidates/parse-cv", response_model=CVParseOut)
+async def parse_candidate_cv(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user)
+):
+    """Upload a CV (PDF/DOCX/TXT), save it safely, and extract candidate details."""
+    orig_name = file.filename or "candidate_cv.pdf"
+    ext = os.path.splitext(orig_name.lower())[1]
+    if ext not in (".pdf", ".docx", ".txt"):
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported file format. Please upload a PDF, DOCX, or TXT CV file."
+        )
+
+    content = await file.read()
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    if len(content) > max_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail=f"File exceeds {settings.MAX_UPLOAD_SIZE_MB}MB limit."
+        )
+
+    safe_name = re.sub(r"[^A-Za-z0-9._\-]", "_", os.path.basename(orig_name))
+    stored_name = f"{uuid.uuid4()}_{safe_name}"
+    cvs_dir = os.path.join(settings.UPLOAD_DIR, "cvs")
+    os.makedirs(cvs_dir, exist_ok=True)
+    dest_path = os.path.join(cvs_dir, stored_name)
+    with open(dest_path, "wb") as f:
+        f.write(content)
+
+    parsed = parse_cv_details(content, orig_name)
+    return CVParseOut(
+        full_name=parsed.get("full_name"),
+        email=parsed.get("email"),
+        phone=parsed.get("phone"),
+        expected_compensation=parsed.get("expected_compensation"),
+        remarks=parsed.get("remarks"),
+        cv_filename=orig_name,
+        cv_url=f"/uploads/cvs/{stored_name}",
+        extracted_text_preview=parsed.get("extracted_text_preview"),
+    )
 
 @router.post("/candidates", response_model=CandidateOut, status_code=status.HTTP_201_CREATED)
 async def create_candidate(

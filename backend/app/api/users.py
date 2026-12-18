@@ -278,11 +278,14 @@ async def admin_reset_password(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
         
-    user.hashed_password = get_password_hash(req.new_password)
+    user.hashed_password = get_password_hash(req.new_password.strip())
     user.must_change_password = True
     user.failed_login_attempts = 0
     user.locked_until = None
     await db.commit()
+
+    from app.api.auth import clear_login_rate_limit
+    clear_login_rate_limit(user.id)
     
     audit = AuditLog(
         user_id=current_user.id,
@@ -326,6 +329,11 @@ async def toggle_employee_status(
         
     user.status = status_val
     user.is_active = (status_val == "active")
+    if status_val == "active":
+        user.failed_login_attempts = 0
+        user.locked_until = None
+        from app.api.auth import clear_login_rate_limit
+        clear_login_rate_limit(user.id)
     await db.commit()
     
     audit = AuditLog(

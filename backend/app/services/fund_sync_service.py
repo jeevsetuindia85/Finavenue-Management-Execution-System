@@ -1,3 +1,4 @@
+import asyncio
 import html
 import io
 import json
@@ -14,6 +15,8 @@ from app.models.product import MarketFund, FundDocument, FundSnapshotHistory
 APMI_REPORT_URL = "https://www.apmiindia.org/apmi/welcomeiaperformance.htm?action=loadIAReport"
 APMI_INSIGHT_URL = "https://www.apmiindia.org/apmi/IaInsight.htm?IAID={iaid}"
 SEBI_AIF_URL = "https://www.sebi.gov.in/sebiweb/other/OtherAction.do?doRecognisedFpi=yes&intmId=16"
+ZFUNDS_AIF_SITEMAP = "https://zfunds.in/sitemaps/aif-schemes.xml"
+ZFUNDS_PMS_SITEMAP = "https://zfunds.in/sitemaps/pms-schemes.xml"
 
 
 def _clean_html_text(fragment: str) -> str:
@@ -493,12 +496,347 @@ def extract_fund_metrics_from_pdf(file_bytes: bytes, filename: str) -> Dict:
     return extracted
 
 
-async def sync_market_funds(db: AsyncSession, include_aifs: bool = True) -> Dict[str, int]:
-    """Upsert official APMI PMS schemes and SEBI AIF registry records and save historical snapshots."""
-    pms_records, reporting_label = await fetch_apmi_pms_schemes()
-    aif_records = await fetch_sebi_aif_registry() if include_aifs else []
+def _num(val) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return round(float(val), 2)
+    except (TypeError, ValueError):
+        return None
 
-    all_records = pms_records + aif_records
+
+def _format_inr_amount(val) -> Optional[str]:
+    v = _num(val)
+    if v is None or v <= 0:
+        return None
+    if v >= 10000000:
+        cr = v / 10000000.0
+        return f"₹{cr:g} Cr" if abs(cr - round(cr)) < 1e-6 else f"₹{cr:.2f} Cr"
+    if v >= 100000:
+        lk = v / 100000.0
+        return f"₹{lk:.0f} Lakhs"
+    return f"₹{v:,.0f}"
+
+
+def _norm_fund_key(text: Optional[str]) -> str:
+    if not text:
+        return ""
+    s = text.lower()
+    for stop in ("pms", "fund", "plan", "scheme", "strategy", "portfolio", "approach", "asset management", "amc", "private limited", "pvt", "ltd", "llp", "india"):
+        s = re.sub(rf"\b{re.escape(stop)}\b", " ", s)
+    return re.sub(r"[^a-z0-9]", "", s)
+
+
+def _derive_aif_category(sub_cat: str, asset_cat: str) -> Tuple[str, str]:
+    up = f"{sub_cat} {asset_cat}".upper()
+    if "CAT III" in up or "CATEGORY III" in up:
+        cat = "CAT III AIF"
+    elif "CAT II" in up or "CATEGORY II" in up:
+        cat = "CAT II AIF"
+    elif "CAT I" in up or "CATEGORY I" in up:
+        cat = "CAT I AIF"
+    else:
+        cat = "CAT II AIF"
+
+    parts = [p.strip() for p in (asset_cat, sub_cat) if p and p.strip()]
+    strat = " - ".join(parts) if parts else "Alternative Investment Fund"
+    return cat, strat[:255]
+
+
+def _parse_zfunds_next_data(html_text: str, page_url: str, fund_type: str) -> Optional[Dict]:
+    """Parse Next.js __NEXT_DATA__ public factsheet metrics from ZFunds AIF/PMS scheme pages."""
+    m = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', html_text, re.S)
+    if not m:
+        return None
+    try:
+        payload = json.loads(m.group(1))
+        d = payload.get("props", {}).get("pageProps", {}).get("data")
+    except Exception:
+        return None
+
+    if not isinstance(d, dict) or not d.get("scheme_name"):
+        return None
+
+    slug = page_url.rstrip("/").split("/")[-1]
+    el = d.get("elite") or {}
+    secs = el.get("sections") or {}
+    tiles = (secs.get("hero") or {}).get("tiles") or {}
+
+    scheme_name = str(d.get("scheme_name") or "").strip()
+    amc_name = str(d.get("fund_house") or "").strip() or scheme_name
+    sub_cat = str(d.get("asset_sub_category") or "").strip()
+    asset_cat = str(d.get("asset_category") or "").strip()
+
+    if fund_type == "AIF":
+        category, strategy = _derive_aif_category(sub_cat, asset_cat)
+    else:
+        category = "Discretionary PMS"
+        strategy = sub_cat or asset_cat or "Equity"
+
+    # AUM (Cr) - treat 0 or negative as undisclosed (None)
+    aum_cr = _num(d.get("fund_size"))
+    if aum_cr is None or aum_cr <= 0:
+        aum_cr = _num(((tiles.get("fundSize") or {}).get("value") or {}).get("raw"))
+    if aum_cr is not None and aum_cr <= 0:
+        aum_cr = None
+
+    # Min Investment & Launch Date & Vintage
+    min_inv = _format_inr_amount(d.get("min_invest"))
+    if not min_inv and fund_type == "AIF":
+        min_inv = "₹1 Crore (SEBI Min.)"
+    launch_dt = str(d.get("date_of_inception") or "").strip() or None
+
+    vintage_years = None
+    months_raw = ((tiles.get("fundAge") or {}).get("months") or {}).get("raw")
+    if months_raw is not None:
+        m_num = _num(months_raw)
+        if m_num is not None and m_num > 0:
+            vintage_years = round(m_num / 12.0, 1)
+
+    # Fund Manager(s)
+    mgr_list = (secs.get("managers") or {}).get("managers") or []
+    mgr_names = [str(x.get("name")).strip() for x in mgr_list if isinstance(x, dict) and x.get("name")]
+    fund_manager = ", ".join(mgr_names[:2]) if mgr_names else None
+
+    # Fee Structure
+    fee_raw = str((secs.get("feePlans") or {}).get("raw") or "").strip()
+    exit_raw = str(d.get("exit_load_rate") or "").strip()
+    fee_parts = []
+    if fee_raw and "NO OPTION" not in fee_raw.upper():
+        fee_parts.append(fee_raw)
+    elif fee_raw:
+        # Keep non-trivial parts if partially disclosed
+        kept = [seg.strip() for seg in fee_raw.split(",") if "NO OPTION" not in seg.upper() and ":" in seg]
+        if kept:
+            fee_parts.append(", ".join(kept))
+    if exit_raw and "NO OPTION" not in exit_raw.upper():
+        fee_parts.append(exit_raw)
+    fee_structure = " | ".join(fee_parts)[:500] if fee_parts else None
+
+    # Trailing Returns & Benchmark TRI
+    ret_map: Dict[str, Optional[float]] = {}
+    bench_map: Dict[str, Optional[float]] = {}
+    for row in ((secs.get("trailingReturns") or {}).get("rows") or []):
+        if not isinstance(row, dict):
+            continue
+        p = str(row.get("period") or "").strip().upper()
+        f_val = _num((row.get("fund") or {}).get("raw"))
+        b_val = _num((row.get("benchmark") or {}).get("raw"))
+        if p == "1M":
+            ret_map["return_1m"] = f_val
+            bench_map["benchmark_1m"] = b_val
+        elif p == "3M":
+            ret_map["return_3m"] = f_val
+            bench_map["benchmark_3m"] = b_val
+        elif p == "6M":
+            ret_map["return_6m"] = f_val
+            bench_map["benchmark_6m"] = b_val
+        elif p == "YTD":
+            ret_map["return_ytd"] = f_val
+        elif p == "1Y":
+            ret_map["return_1y"] = f_val
+            ret_map["return_12m"] = f_val
+            bench_map["benchmark_1y"] = b_val
+        elif p == "2Y":
+            ret_map["return_2y"] = f_val
+            bench_map["benchmark_2y"] = b_val
+        elif p == "3Y":
+            ret_map["return_3y"] = f_val
+            bench_map["benchmark_3y"] = b_val
+        elif p == "5Y":
+            ret_map["return_5y"] = f_val
+            bench_map["benchmark_5y"] = b_val
+        elif p == "SI":
+            ret_map["return_itd"] = f_val
+            bench_map["benchmark_itd"] = b_val
+
+    # Market Cap Split
+    port = secs.get("portfolio") or {}
+    mcap: Dict[str, float] = {}
+    cash_pct = None
+    for bar in (((port.get("allocation") or {}).get("marketCap") or {}).get("bars") or []):
+        if not isinstance(bar, dict):
+            continue
+        lbl = str(bar.get("label") or "").lower()
+        v = _num((bar.get("value") or {}).get("raw"))
+        if v is None:
+            continue
+        if "large" in lbl:
+            mcap["large_cap"] = v
+        elif "mid" in lbl:
+            mcap["mid_cap"] = v
+        elif "small" in lbl:
+            mcap["small_cap"] = v
+        elif "cash" in lbl or "other" in lbl:
+            mcap["cash"] = v
+            cash_pct = v
+
+    # Sector Allocation
+    sectors_out = []
+    for row in ((port.get("sectors") or {}).get("rows") or []):
+        if not isinstance(row, dict) or not row.get("name"):
+            continue
+        pct = _num((row.get("weight") or {}).get("raw"))
+        if pct is not None and pct > 0:
+            sectors_out.append({"sector": str(row["name"]).strip(), "pct": pct})
+
+    # Top Holdings + Cash + Top 10 Concentration
+    holdings_out = []
+    for row in ((secs.get("holdings") or {}).get("rows") or []):
+        if not isinstance(row, dict) or not row.get("name"):
+            continue
+        hname = str(row["name"]).strip()
+        w = _num((row.get("weight") or {}).get("raw"))
+        if "cash" in hname.lower() and "equivalent" in hname.lower():
+            if cash_pct is None and w is not None:
+                cash_pct = w
+            continue
+        if w is not None and w > 0:
+            holdings_out.append({
+                "company": hname,
+                "sector": str(row.get("sector") or "Equity").strip(),
+                "pct": w,
+            })
+
+    top10 = holdings_out[:10]
+    top10_conc = round(sum(h["pct"] for h in top10), 2) if top10 else None
+    raw_rep = str(el.get("asOn") or "").strip()
+    rep_period = None if raw_rep in ("", "-", "–", "Not Disclosed", "NA") else raw_rep
+    if rep_period is None:
+        rep_period = _latest_month_end_str()[1]
+
+    raw_bm = str(d.get("benchmark") or "").strip()
+    bench_name = None if raw_bm in ("", "-", "–", "Not Disclosed", "NA", "N/A") else raw_bm
+
+    rec: Dict = {
+        "fund_type": fund_type,
+        "external_id": f"ZFUNDS-{fund_type}-{slug[:60]}",
+        "name": scheme_name,
+        "amc_name": amc_name,
+        "fund_manager": fund_manager,
+        "launch_date": launch_dt,
+        "vintage_years": vintage_years,
+        "category": category,
+        "strategy": strategy,
+        "aum_cr": aum_cr,
+        "min_investment": min_inv,
+        "fee_structure": fee_structure,
+        "benchmark_name": bench_name,
+        "purpose_summary": (
+            f"{sub_cat} managed by {amc_name}."
+            if sub_cat else f"Public factsheet disclosure via ZFunds / Finalyca for {amc_name}."
+        ),
+        "sector_allocation_json": json.dumps(sectors_out[:15]) if sectors_out else None,
+        "market_cap_json": json.dumps(mcap) if mcap else None,
+        "top_holdings_json": json.dumps(top10) if top10 else None,
+        "cash_position_pct": cash_pct,
+        "top10_concentration_pct": top10_conc,
+        "reporting_period": rep_period,
+        "data_source_name": "ZFunds / Finalyca Public Disclosure",
+        "data_source_url": page_url,
+    }
+    rec.update(ret_map)
+    rec.update(bench_map)
+    return rec
+
+
+async def fetch_zfunds_sitemap_schemes(
+    sitemap_url: str,
+    fund_type: str,
+    max_concurrent: int = 16,
+    limit: Optional[int] = None,
+) -> List[Dict]:
+    """Fetch and parse live public AIF or PMS factsheet data from ZFunds XML sitemaps."""
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    results: List[Dict] = []
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=headers) as client:
+            sm_resp = await client.get(sitemap_url)
+            if sm_resp.status_code != 200:
+                print(f"ZFunds sitemap {sitemap_url} HTTP {sm_resp.status_code}", flush=True)
+                return []
+            urls = re.findall(r"<loc>(https?://[^<]+)</loc>", sm_resp.text)
+            if limit:
+                urls = urls[:limit]
+
+            sem = asyncio.Semaphore(max_concurrent)
+
+            async def _fetch_one(u: str) -> Optional[Dict]:
+                async with sem:
+                    try:
+                        r = await client.get(u)
+                        if r.status_code == 200:
+                            return _parse_zfunds_next_data(r.text, u, fund_type)
+                    except Exception:
+                        return None
+                return None
+
+            parsed = await asyncio.gather(*(_fetch_one(u) for u in urls), return_exceptions=True)
+            for item in parsed:
+                if isinstance(item, dict):
+                    results.append(item)
+    except Exception as e:
+        print(f"ZFunds {fund_type} sync notice: {e}", flush=True)
+
+    return results
+
+
+async def sync_market_funds(db: AsyncSession, include_aifs: bool = True) -> Dict[str, int]:
+    """Upsert official APMI PMS, SEBI AIF registry, and live ZFunds/Finalyca AIF & PMS data."""
+    apmi_task = fetch_apmi_pms_schemes()
+    zf_pms_task = fetch_zfunds_sitemap_schemes(ZFUNDS_PMS_SITEMAP, "PMS", max_concurrent=16)
+    zf_aif_task = fetch_zfunds_sitemap_schemes(ZFUNDS_AIF_SITEMAP, "AIF", max_concurrent=16) if include_aifs else asyncio.sleep(0, result=[])
+    sebi_aif_task = fetch_sebi_aif_registry() if include_aifs else asyncio.sleep(0, result=[])
+
+    (pms_records, reporting_label), zf_pms_records, zf_aif_records, sebi_aif_records = await asyncio.gather(
+        apmi_task, zf_pms_task, zf_aif_task, sebi_aif_task
+    )
+
+    # Enrich APMI PMS rows with ZFunds Sector, Market Cap, Holdings, Cash, YTD, Manager, Launch Date
+    apmi_by_key: Dict[str, Dict] = {}
+    for rec in pms_records:
+        k = _norm_fund_key(rec.get("name"))
+        if k:
+            apmi_by_key[k] = rec
+        k_amc = _norm_fund_key(f"{rec.get('amc_name', '')} {rec.get('name', '')}")
+        if k_amc:
+            apmi_by_key[k_amc] = rec
+
+    extra_pms_records: List[Dict] = []
+    pms_enrich_docs: List[Tuple[str, str, Optional[str]]] = []
+    for zrec in zf_pms_records:
+        zk = _norm_fund_key(zrec.get("name"))
+        match = apmi_by_key.get(zk)
+        if not match and len(zk) >= 8:
+            # Fuzzy substring check over normalized keys
+            for ak, arec in apmi_by_key.items():
+                if zk in ak or ak in zk:
+                    match = arec
+                    break
+        if match:
+            for field in (
+                "fund_manager", "launch_date", "vintage_years", "fee_structure",
+                "return_ytd", "sector_allocation_json", "market_cap_json",
+                "top_holdings_json", "cash_position_pct", "top10_concentration_pct",
+            ):
+                if match.get(field) is None and zrec.get(field) is not None:
+                    match[field] = zrec[field]
+            # Fill any missing trailing return gaps from ZFunds without overwriting APMI numbers
+            for rf in (
+                "return_1m", "return_3m", "return_6m", "return_12m", "return_1y",
+                "return_2y", "return_3y", "return_5y", "return_itd",
+                "benchmark_1m", "benchmark_3m", "benchmark_6m", "benchmark_1y",
+                "benchmark_2y", "benchmark_3y", "benchmark_5y", "benchmark_itd",
+            ):
+                if match.get(rf) is None and zrec.get(rf) is not None:
+                    match[rf] = zrec[rf]
+            if zrec.get("data_source_url"):
+                pms_enrich_docs.append((match["external_id"], zrec["data_source_url"], zrec.get("reporting_period")))
+        else:
+            extra_pms_records.append(zrec)
+
+    all_records = pms_records + extra_pms_records + zf_aif_records + sebi_aif_records
     if not all_records:
         return {"pms_synced": 0, "aif_synced": 0, "snapshots_created": 0}
 
@@ -535,11 +873,18 @@ async def sync_market_funds(db: AsyncSession, include_aifs: bool = True) -> Dict
         else:
             aif_count += 1
 
-        # Link official regulatory source document if not yet attached
+        # Link official regulatory / public source document if not yet attached
         src_url = rec.get("data_source_url")
         if src_url and (fund.id, src_url) not in existing_doc_keys:
-            doc_type = "Factsheet / IA Insight" if rec["fund_type"] == "PMS" else "SEBI Registry"
-            doc_title = f"APMI Official Insight — {fund.name}" if rec["fund_type"] == "PMS" else f"SEBI AIF Registration — {fund.registration_number or fund.name}"
+            if "zfunds.in" in src_url:
+                doc_type = "Monthly Factsheet Disclosure"
+                doc_title = f"ZFunds / Finalyca Disclosure — {fund.name}"
+            elif rec["fund_type"] == "PMS":
+                doc_type = "Factsheet / IA Insight"
+                doc_title = f"APMI Official Insight — {fund.name}"
+            else:
+                doc_type = "SEBI Registry"
+                doc_title = f"SEBI AIF Registration — {fund.registration_number or fund.name}"
             db.add(FundDocument(
                 fund_id=fund.id,
                 doc_type=doc_type,
@@ -549,9 +894,10 @@ async def sync_market_funds(db: AsyncSession, include_aifs: bool = True) -> Dict
             ))
             existing_doc_keys.add((fund.id, src_url))
 
-        # Capture historical monthly snapshot if not already recorded for this reporting_period
+        # Capture historical monthly snapshot if performance or AUM data is disclosed
         rep_period = rec.get("reporting_period") or reporting_label
-        if rec["fund_type"] == "PMS" and (fund.id, rep_period) not in existing_snap_keys:
+        has_metrics = any(x is not None for x in (fund.aum_cr, fund.return_1m, fund.return_3m, fund.return_1y, fund.return_3y, fund.return_itd))
+        if has_metrics and (fund.id, rep_period) not in existing_snap_keys:
             db.add(FundSnapshotHistory(
                 fund_id=fund.id,
                 reporting_period=rep_period,
@@ -570,6 +916,19 @@ async def sync_market_funds(db: AsyncSession, include_aifs: bool = True) -> Dict
             ))
             existing_snap_keys.add((fund.id, rep_period))
             snap_count += 1
+
+    # Also attach ZFunds portfolio disclosure document links onto enriched APMI PMS funds
+    for apmi_ext_id, zurl, zrep in pms_enrich_docs:
+        f_obj = existing_by_ext.get(apmi_ext_id)
+        if f_obj and (f_obj.id, zurl) not in existing_doc_keys:
+            db.add(FundDocument(
+                fund_id=f_obj.id,
+                doc_type="Portfolio & Sector Factsheet",
+                title=f"ZFunds / Finalyca Portfolio Breakdown — {f_obj.name}",
+                source_url=zurl,
+                reporting_date=zrep,
+            ))
+            existing_doc_keys.add((f_obj.id, zurl))
 
     await db.commit()
     return {"pms_synced": pms_count, "aif_synced": aif_count, "snapshots_created": snap_count}

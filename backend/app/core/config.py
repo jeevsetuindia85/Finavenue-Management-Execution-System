@@ -1,11 +1,31 @@
 from pydantic_settings import BaseSettings
 from typing import Optional
+from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 import os
 
 _backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 _default_db_file = os.path.join(_backend_dir, "mes.db").replace("\\", "/")
 _default_db_url = f"sqlite+aiosqlite:///{_default_db_file}"
 _default_upload_dir = os.path.join(_backend_dir, "uploads")
+
+def _normalize_db_url(raw_url: str) -> str:
+    if raw_url.startswith("postgres://"):
+        raw_url = raw_url.replace("postgres://", "postgresql+asyncpg://", 1)
+    elif raw_url.startswith("postgresql://") and "+asyncpg" not in raw_url:
+        raw_url = raw_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    if raw_url.startswith("postgresql+asyncpg://"):
+        parsed = urlparse(raw_url)
+        qs = parse_qs(parsed.query, keep_blank_values=True)
+        # asyncpg expects `ssl=require` rather than libpq `sslmode`/`channel_binding`
+        sslmode = qs.pop("sslmode", None)
+        qs.pop("channel_binding", None)
+        if sslmode and "ssl" not in qs:
+            val = sslmode[0]
+            if val in ("require", "verify-ca", "verify-full"):
+                qs["ssl"] = ["require"]
+        clean_query = urlencode([(k, v) for k, vals in qs.items() for v in vals])
+        raw_url = urlunparse(parsed._replace(query=clean_query))
+    return raw_url
 
 class Settings(BaseSettings):
     APP_NAME: str = "Management Execution System"
@@ -18,8 +38,8 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 8  # 8 hours
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     
-    # Database (Defaults to absolute path of backend/mes.db)
-    DATABASE_URL: str = os.getenv("DATABASE_URL", _default_db_url)
+    # Database (Supports persistent PostgreSQL via DATABASE_URL env var or local SQLite fallback)
+    DATABASE_URL: str = _normalize_db_url(os.getenv("DATABASE_URL", _default_db_url))
     
     # Google OAuth (placeholders – set in .env)
     GOOGLE_CLIENT_ID: Optional[str] = os.getenv("GOOGLE_CLIENT_ID")

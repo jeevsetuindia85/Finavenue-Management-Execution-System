@@ -338,3 +338,79 @@ async def verify_employee_email(
 @router.get("/me", response_model=UserOut)
 async def get_me(current_user: User = Depends(get_current_user)):
     return current_user
+
+from pydantic import BaseModel as _PydanticBase
+
+class SelfEmailLinkRequest(_PydanticBase):
+    email: str
+
+@router.post("/me/email")
+async def update_and_link_my_email(
+    req: SelfEmailLinkRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    new_email = (req.email or "").strip().lower()
+    if not new_email or "@" not in new_email or "." not in new_email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+
+    if new_email != current_user.email.lower():
+        dup_res = await db.execute(
+            select(User).where(func.lower(User.email) == new_email, User.id != current_user.id)
+        )
+        if dup_res.scalar_one_or_none():
+            raise HTTPException(status_code=400, detail="This email address is already linked to another account.")
+        current_user.email = new_email
+
+    cal_res = await db.execute(
+        select(GoogleCalendarConnection).where(GoogleCalendarConnection.user_id == current_user.id)
+    )
+    conn = cal_res.scalar_one_or_none()
+    if not conn:
+        conn = GoogleCalendarConnection(
+            user_id=current_user.id,
+            access_token=f"mock_linked_{current_user.id[:12]}",
+            calendar_id=new_email,
+            is_active=True,
+            last_sync_at=datetime.now(timezone.utc),
+        )
+        db.add(conn)
+    elif not conn.access_token or str(conn.access_token).startswith("mock_"):
+        conn.access_token = conn.access_token or f"mock_linked_{current_user.id[:12]}"
+        conn.calendar_id = new_email
+        conn.is_active = True
+        conn.last_sync_at = datetime.now(timezone.utc)
+    else:
+        conn.is_active = True
+
+    db.add(AuditLog(
+        user_id=current_user.id,
+        action="self_link_email",
+        entity_type="user",
+        entity_id=current_user.id,
+        new_value=f'{{"email": "{new_email}"}}'
+    ))
+    await db.commit()
+    await db.refresh(current_user)
+
+    from app.services.email_service import is_smtp_configured, send_notification_email
+    email_sent = False
+    if is_smtp_configured() and not new_email.endswith(".local"):
+        ok, _ = await send_notification_email(
+            to_email=new_email,
+            recipient_name=current_user.full_name,
+            title="Email Linked Successfully",
+            message="Your email is now linked to your Finavenue ExecFlow account for updates and notifications.",
+        )
+        email_sent = ok
+
+    return {
+        "status": "success",
+        "email": current_user.email,
+        "email_sent": email_sent,
+        "message": (
+            f"Email {current_user.email} saved & linked! Confirmation email sent."
+            if email_sent
+            else f"Email {current_user.email} saved & linked to your account."
+        ),
+    }

@@ -62,6 +62,10 @@ export const api = {
     });
     return res.data;
   },
+  async updateMyEmail(email: string) {
+    const res = await apiClient.post('/auth/me/email', { email });
+    return res.data;
+  },
   async logout() {
     try {
       await apiClient.post('/auth/logout');

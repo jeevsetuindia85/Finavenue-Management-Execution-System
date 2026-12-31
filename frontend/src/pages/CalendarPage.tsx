@@ -87,18 +87,28 @@ export const CalendarPage: React.FC = () => {
     return `https://calendar.google.com/calendar/render?${params.toString()}`;
   };
 
+  const isAdminUser = (() => {
+    try {
+      const u = JSON.parse(localStorage.getItem('user') || '{}');
+      return u?.role === 'admin' || u?.role === 'management';
+    } catch {
+      return false;
+    }
+  })();
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const connected = params.get('connected');
     const emailParam = params.get('email');
     const modeParam = params.get('mode');
     if (connected === 'true') {
-      setSyncFeedback(
-        modeParam === 'live'
-          ? `Google Calendar connected live to ${emailParam || 'your Google account'}.`
-          : `Calendar linked in local sync mode for ${emailParam || 'your account'}. Set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET on Render to sync directly to Google Calendar.`
-      );
       window.history.replaceState({}, '', '/calendar');
+      if (modeParam === 'live') {
+        setSyncFeedback(`Google Calendar connected live to ${emailParam || 'your Google account'}. Syncing events automatically...`);
+        fetchCalendar().then(() => handleSync());
+        return;
+      }
+      setSyncFeedback(`Calendar linked for ${emailParam || 'your account'}.`);
     } else if (connected === 'false') {
       setSyncFeedback(`Failed to connect Google Calendar (${params.get('error') || 'unknown error'}).`);
       window.history.replaceState({}, '', '/calendar');
@@ -313,28 +323,32 @@ export const CalendarPage: React.FC = () => {
                 className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                   emailStatus?.smtp_configured
                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-amber-50 text-amber-700 border border-amber-200'
+                    : 'bg-slate-100 text-slate-600 border border-slate-200'
                 }`}
               >
-                {emailStatus?.smtp_configured ? 'SMTP Active' : 'SMTP Not Configured'}
+                {emailStatus?.smtp_configured ? 'Active' : isAdminUser ? 'Admin Setup Pending' : 'Email Linked'}
               </span>
             </div>
             <p className="text-[11px] text-slate-500 mt-1">
               {emailStatus?.smtp_configured
                 ? `Alerts will be emailed to ${emailStatus.recipient_email}.`
-                : 'Configure SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASSWORD on Render to deliver alerts directly to employee inboxes.'}
+                : isAdminUser
+                ? 'One-time company setup: add SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASSWORD on Render once—all team members receive emails automatically.'
+                : `Your email (${emailStatus?.recipient_email || status?.email || 'linked email'}) is saved for updates and portal notifications.`}
             </p>
           </div>
-          <div>
-            <button
-              onClick={handleSendTestEmail}
-              disabled={testingEmail}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-xs font-semibold transition disabled:opacity-50"
-            >
-              <Mail size={12} />
-              {testingEmail ? 'Checking...' : 'Send Test Email'}
-            </button>
-          </div>
+          {isAdminUser && (
+            <div>
+              <button
+                onClick={handleSendTestEmail}
+                disabled={testingEmail}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-xs font-semibold transition disabled:opacity-50"
+              >
+                <Mail size={12} />
+                {testingEmail ? 'Checking...' : 'Send Test Email'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

@@ -32,6 +32,8 @@ export const MyProfilePage: React.FC = () => {
   // Google / Gmail link state
   const [calStatus, setCalStatus] = useState<any>(null);
   const [feedUrl, setFeedUrl] = useState<string | null>(null);
+  const [emailInput, setEmailInput] = useState('');
+  const [savingEmail, setSavingEmail] = useState(false);
   const [copiedFeed, setCopiedFeed] = useState(false);
   const [linkFeedback, setLinkFeedback] = useState<string | null>(null);
 
@@ -43,12 +45,32 @@ export const MyProfilePage: React.FC = () => {
         api.getCalendarFeedUrl().catch(() => null),
       ]);
       setUser(u);
+      setEmailInput(u?.email || '');
       setCalStatus(cs);
       setFeedUrl(fu?.feed_url || null);
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveMyEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = emailInput.trim().toLowerCase();
+    if (!cleaned || !cleaned.includes('@')) {
+      setLinkFeedback('Please enter a valid email address.');
+      return;
+    }
+    try {
+      setSavingEmail(true);
+      const res = await api.updateMyEmail(cleaned);
+      setLinkFeedback(res.message || `Email ${cleaned} saved & linked!`);
+      await loadProfileAndLinks();
+    } catch (err: any) {
+      setLinkFeedback(err.response?.data?.detail || 'Failed to save email.');
+    } finally {
+      setSavingEmail(false);
     }
   };
 
@@ -213,11 +235,25 @@ export const MyProfilePage: React.FC = () => {
               </div>
             )}
 
+            <form onSubmit={handleSaveMyEmail} className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="email"
+                required
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                placeholder="Enter your email ID (e.g. name@gmail.com)"
+                className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              />
+              <button
+                type="submit"
+                disabled={savingEmail}
+                className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition disabled:opacity-50 whitespace-nowrap"
+              >
+                {savingEmail ? 'Saving...' : 'Save & Link Email'}
+              </button>
+            </form>
+
             <div className="text-xs text-slate-600 space-y-1">
-              <div>
-                Registered Account Email:{' '}
-                <strong className="text-slate-900">{user.email}</strong>
-              </div>
               {calStatus?.is_connected && (
                 <div>
                   Linked Calendar Email:{' '}
@@ -225,7 +261,7 @@ export const MyProfilePage: React.FC = () => {
                 </div>
               )}
               <p className="text-[11px] text-slate-500">
-                Sign in with your Google account to link Gmail & live Google Calendar directly to your ExecFlow profile.
+                Save your email once for updates, or sign in with Google below for automatic live Calendar sync.
               </p>
             </div>
 

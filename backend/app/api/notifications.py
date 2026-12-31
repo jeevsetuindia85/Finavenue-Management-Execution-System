@@ -12,6 +12,7 @@ from app.models.activity import Activity
 from app.models.review import WeeklyReview
 from app.models.hiring import HiringAgency
 from app.schemas.notification import NotificationOut, NotificationCountOut
+from app.services.email_service import is_smtp_configured, send_notification_email
 
 router = APIRouter(prefix="/notifications", tags=["Notification Engine"])
 
@@ -138,4 +139,59 @@ async def trigger_notification_rules(
             created_count += 1
             
     await db.commit()
-    return {"status": "success", "notifications_generated": created_count}
+
+    # Best-effort real email delivery when SMTP is configured on Render
+    emails_sent = 0
+    if is_smtp_configured() and created_count > 0:
+        recent_q = await db.execute(
+            select(Notification, User)
+            .join(User, Notification.user_id == User.id)
+            .order_by(Notification.created_at.desc())
+            .limit(created_count)
+        )
+        for notif, user in recent_q.all():
+            if user.email and not user.email.endswith(".local"):
+                ok, _ = await send_notification_email(
+                    user.email, user.full_name, notif.title, notif.message or ""
+                )
+                if ok:
+                    emails_sent += 1
+
+    return {
+        "status": "success",
+        "notifications_generated": created_count,
+        "emails_sent": emails_sent,
+        "smtp_configured": is_smtp_configured(),
+    }
+
+@router.get("/email-status")
+async def get_email_notification_status(
+    current_user: User = Depends(get_current_user)
+):
+    return {
+        "smtp_configured": is_smtp_configured(),
+        "recipient_email": current_user.email,
+        "message": (
+            f"Real email notifications are active for {current_user.email}."
+            if is_smtp_configured()
+            else "SMTP is not configured on Render. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASSWORD to enable real inbox delivery."
+        ),
+    }
+
+@router.post("/test-email")
+async def send_test_notification_email(
+    current_user: User = Depends(get_current_user)
+):
+    ok, msg = await send_notification_email(
+        to_email=current_user.email,
+        recipient_name=current_user.full_name,
+        title="ExecFlow Email Notification Test",
+        message="This confirms that portal notifications are successfully reaching your email inbox.",
+    )
+    return {
+        "status": "success" if ok else "not_configured",
+        "sent": ok,
+        "smtp_configured": is_smtp_configured(),
+        "recipient_email": current_user.email,
+        "message": msg,
+    }

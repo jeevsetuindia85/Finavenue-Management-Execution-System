@@ -59,12 +59,12 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", _default_upload_dir)
     MAX_UPLOAD_SIZE_MB: int = 10
     
-    # Email (optional)
-    SMTP_HOST: Optional[str] = None
-    SMTP_PORT: int = 587
-    SMTP_USER: Optional[str] = None
-    SMTP_PASSWORD: Optional[str] = None
-    EMAIL_FROM: str = "noreply@mes.local"
+    # Email (SMTP – configure on Render for real email notifications)
+    SMTP_HOST: Optional[str] = os.getenv("SMTP_HOST")
+    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
+    SMTP_USER: Optional[str] = os.getenv("SMTP_USER")
+    SMTP_PASSWORD: Optional[str] = os.getenv("SMTP_PASSWORD")
+    EMAIL_FROM: str = os.getenv("EMAIL_FROM", os.getenv("SMTP_USER", "noreply@mes.local"))
     
     class Config:
         env_file = ".env"

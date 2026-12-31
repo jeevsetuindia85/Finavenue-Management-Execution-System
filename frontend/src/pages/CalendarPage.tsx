@@ -9,7 +9,10 @@ import {
   MapPin,
   Tag,
   ShieldCheck,
-  Check
+  Check,
+  Copy,
+  Download,
+  Mail
 } from 'lucide-react';
 import { CalendarEvent } from '../types';
 import { api } from '../services/api';
@@ -17,6 +20,10 @@ import { api } from '../services/api';
 export const CalendarPage: React.FC = () => {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [status, setStatus] = useState<any>(null);
+  const [feedInfo, setFeedInfo] = useState<{ feed_url: string; email?: string } | null>(null);
+  const [emailStatus, setEmailStatus] = useState<{ smtp_configured: boolean; recipient_email?: string; message?: string } | null>(null);
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [copiedFeed, setCopiedFeed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [filterType, setFilterType] = useState<string>('all');
@@ -25,15 +32,59 @@ export const CalendarPage: React.FC = () => {
   const fetchCalendar = async () => {
     try {
       setLoading(true);
-      const [eventsData, statusData] = await Promise.all([
+      const [eventsData, statusData, feedData, emailData] = await Promise.all([
         api.getCalendarEvents(),
         api.getCalendarStatus(),
+        api.getCalendarFeedUrl().catch(() => null),
+        api.getEmailNotificationStatus().catch(() => null),
       ]);
       setEvents(eventsData);
       setStatus(statusData);
+      setFeedInfo(feedData);
+      setEmailStatus(emailData);
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleCopyFeed = async () => {
+    if (!feedInfo?.feed_url) return;
+    try {
+      await navigator.clipboard.writeText(feedInfo.feed_url);
+      setCopiedFeed(true);
+      setSyncFeedback('Calendar subscription URL copied! In Google Calendar: Other calendars (+) → From URL → paste it.');
+      setTimeout(() => setCopiedFeed(false), 3000);
+    } catch {
+      window.prompt('Copy this Calendar Subscription URL:', feedInfo.feed_url);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    setTestingEmail(true);
+    try {
+      const res = await api.sendTestEmail();
+      setSyncFeedback(res.message || 'Checked email delivery status.');
+    } catch (err: any) {
+      setSyncFeedback(err.response?.data?.detail || 'Failed to send test email.');
+    } finally {
+      setTestingEmail(false);
+    }
+  };
+
+  const buildGoogleCalendarAddUrl = (ev: CalendarEvent) => {
+    const fmt = (iso: string) => {
+      const dt = new Date(iso);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${dt.getFullYear()}${pad(dt.getMonth() + 1)}${pad(dt.getDate())}T${pad(dt.getHours())}${pad(dt.getMinutes())}00`;
+    };
+    const params = new URLSearchParams({
+      action: 'TEMPLATE',
+      text: ev.title,
+      dates: `${fmt(ev.start_time)}/${fmt(ev.end_time)}`,
+      details: ev.description || 'Scheduled from Finavenue ExecFlow',
+      location: ev.location || '',
+    });
+    return `https://calendar.google.com/calendar/render?${params.toString()}`;
   };
 
   useEffect(() => {
@@ -209,6 +260,76 @@ export const CalendarPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Live .ics Calendar Subscription & Email Notification Bar */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-col justify-between gap-3">
+          <div>
+            <h4 className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
+              <CalendarIcon size={14} className="text-teal-600" />
+              Direct Google Calendar Subscription (.ics Feed — Works Immediately)
+            </h4>
+            <p className="text-[11px] text-slate-500 mt-1">
+              In <strong>Google Calendar</strong>, click <strong>+</strong> next to <em>Other calendars</em> → <em>From URL</em> and paste your personal feed URL to view all tasks & reviews directly inside Google Calendar.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleCopyFeed}
+              disabled={!feedInfo?.feed_url}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 transition disabled:opacity-50"
+            >
+              {copiedFeed ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+              {copiedFeed ? 'Copied!' : 'Copy Google Feed URL'}
+            </button>
+            {feedInfo?.feed_url && (
+              <a
+                href={feedInfo.feed_url}
+                download="execflow-calendar.ics"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-xs font-semibold transition"
+              >
+                <Download size={12} />
+                Download .ics
+              </a>
+            )}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-col justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <h4 className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
+                <Mail size={14} className="text-teal-600" />
+                Email Notification Delivery
+              </h4>
+              <span
+                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                  emailStatus?.smtp_configured
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-amber-50 text-amber-700 border border-amber-200'
+                }`}
+              >
+                {emailStatus?.smtp_configured ? 'SMTP Active' : 'SMTP Not Configured'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-1">
+              {emailStatus?.smtp_configured
+                ? `Alerts will be emailed to ${emailStatus.recipient_email}.`
+                : 'Configure SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASSWORD on Render to deliver alerts directly to employee inboxes.'}
+            </p>
+          </div>
+          <div>
+            <button
+              onClick={handleSendTestEmail}
+              disabled={testingEmail}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg text-xs font-semibold transition disabled:opacity-50"
+            >
+              <Mail size={12} />
+              {testingEmail ? 'Checking...' : 'Send Test Email'}
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* Calendar Controls & Events List */}
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
@@ -280,10 +401,25 @@ export const CalendarPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    <span className="text-[11px] font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded flex items-center gap-1">
-                      <Check size={11} /> Synced
-                    </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={buildGoogleCalendarAddUrl(ev)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-semibold text-teal-700 bg-white border border-slate-200 hover:bg-teal-50 hover:border-teal-200 px-2 py-0.5 rounded flex items-center gap-1 transition"
+                      title="Add this event directly to your Google Calendar"
+                    >
+                      <ExternalLink size={10} /> + Google
+                    </a>
+                    {status?.is_connected && !status?.is_demo_mode ? (
+                      <span className="text-[11px] font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded flex items-center gap-1">
+                        <Check size={11} /> Synced
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                        Local Only
+                      </span>
+                    )}
                   </div>
                 </div>
               );

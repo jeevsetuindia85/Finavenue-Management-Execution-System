@@ -373,6 +373,10 @@ export const api = {
     const res = await apiClient.post('/calendar/disconnect');
     return res.data;
   },
+  async getCalendarFeedUrl() {
+    const res = await apiClient.get('/calendar/feed-url');
+    return res.data;
+  },
 
   // Notifications
   async getNotifications(unread_only = false): Promise<Notification[]> {
@@ -393,6 +397,14 @@ export const api = {
   },
   async triggerAlertRules() {
     const res = await apiClient.post('/notifications/trigger-rules');
+    return res.data;
+  },
+  async getEmailNotificationStatus() {
+    const res = await apiClient.get('/notifications/email-status');
+    return res.data;
+  },
+  async sendTestEmail() {
+    const res = await apiClient.post('/notifications/test-email');
     return res.data;
   },
 

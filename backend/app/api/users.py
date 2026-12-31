@@ -366,15 +366,36 @@ async def link_employee_email(
     await db.commit()
 
     is_live = bool(cal_conn.access_token and not str(cal_conn.access_token).startswith("mock_"))
+    from app.services.email_service import is_smtp_configured, send_notification_email
+    email_sent = False
+    if is_smtp_configured() and not user.email.endswith(".local"):
+        ok, _ = await send_notification_email(
+            to_email=user.email,
+            recipient_name=user.full_name,
+            title="Email Linked to Finavenue ExecFlow",
+            message="Your email has been linked to your Finavenue ExecFlow workspace for task updates, deadlines, and notifications.",
+        )
+        email_sent = ok
+
+    msg_parts = [f"Email {user.email} linked for {user.full_name}."]
+    msg_parts.append(
+        "Live Google Calendar OAuth active."
+        if is_live
+        else "For live Google Calendar sync, use the .ics Feed URL on the Calendar page or configure Google OAuth on Render."
+    )
+    if email_sent:
+        msg_parts.append("Confirmation email sent.")
+    elif not is_smtp_configured():
+        msg_parts.append("SMTP not configured yet for inbox email alerts.")
+
     return {
         "status": "success",
         "email": user.email,
         "calendar_email": cal_conn.calendar_id if (cal_conn.calendar_id and "@" in cal_conn.calendar_id) else user.email,
         "calendar_is_live": is_live,
-        "message": (
-            f"Email {user.email} linked for {user.full_name} "
-            + ("(live Google Calendar OAuth active)." if is_live else "(registered for updates; connect Google OAuth for live calendar sync).")
-        ),
+        "email_sent": email_sent,
+        "smtp_configured": is_smtp_configured(),
+        "message": " ".join(msg_parts),
     }
 
 @router.post("/{user_id}/reset-password")

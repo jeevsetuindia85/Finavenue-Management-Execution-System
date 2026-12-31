@@ -4,7 +4,7 @@ from typing import List, Optional
 from urllib.parse import quote
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
 
@@ -433,4 +433,77 @@ async def trigger_calendar_sync(
         failed_count=failed_count,
         message=msg,
         events=events
+    )
+
+
+def _ics_escape(val: str) -> str:
+    return (
+        str(val or "")
+        .replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\r\n", "\\n")
+        .replace("\n", "\\n")
+    )
+
+
+def _ics_dt(dt: datetime) -> str:
+    return dt.strftime("%Y%m%dT%H%M%S")
+
+
+@router.get("/feed-url")
+async def get_calendar_feed_url(
+    request: Request,
+    current_user: User = Depends(get_current_user)
+):
+    base = str(request.base_url).rstrip("/")
+    feed_url = f"{base}/api/v1/calendar/feed/{current_user.id}.ics"
+    return {
+        "feed_url": feed_url,
+        "email": current_user.email,
+        "instructions": "In Google Calendar, click '+' next to 'Other calendars' -> 'From URL' and paste this URL.",
+    }
+
+
+@router.get("/feed/{user_id}.ics")
+async def get_calendar_ics_feed(
+    user_id: str,
+    db: AsyncSession = Depends(get_db)
+):
+    u_res = await db.execute(select(User).where(User.id == user_id))
+    user = u_res.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="Calendar feed not found.")
+
+    events = await list_calendar_events(db=db, current_user=user)
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Finavenue ExecFlow//Management Execution Calendar//EN",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        f"X-WR-CALNAME:Finavenue ExecFlow ({_ics_escape(user.full_name)})",
+        "X-WR-TIMEZONE:Asia/Kolkata",
+    ]
+    now_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    for ev in events:
+        lines.extend([
+            "BEGIN:VEVENT",
+            f"UID:{ev.id}@finavenue-execflow",
+            f"DTSTAMP:{now_stamp}",
+            f"DTSTART;TZID=Asia/Kolkata:{_ics_dt(ev.start_time)}",
+            f"DTEND;TZID=Asia/Kolkata:{_ics_dt(ev.end_time)}",
+            f"SUMMARY:{_ics_escape(ev.title)}",
+            f"DESCRIPTION:{_ics_escape(ev.description or '')}",
+        ])
+        if ev.location:
+            lines.append(f"LOCATION:{_ics_escape(ev.location)}")
+        lines.append("END:VEVENT")
+    lines.append("END:VCALENDAR")
+    ics_body = "\r\n".join(lines) + "\r\n"
+
+    return Response(
+        content=ics_body,
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": f'inline; filename="execflow-{user.employee_id or "calendar"}.ics"'},
     )

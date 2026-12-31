@@ -1,7 +1,9 @@
 import uuid
 import json
-from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from jose import jwt
+from app.core.config import settings
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_
 from typing import List, Optional, Dict, Any
@@ -127,6 +129,7 @@ async def get_team_management_stats(
 @router.post("/", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 async def create_employee_account(
     user_in: UserCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -192,6 +195,53 @@ async def create_employee_account(
     )
     db.add(audit)
     await db.commit()
+
+    # Best-effort automatic verification email on account creation when SMTP is configured
+    try:
+        from app.services.email_service import is_smtp_configured, send_email
+        if is_smtp_configured() and not new_user.email.endswith(".local"):
+            verify_token = jwt.encode(
+                {
+                    "sub": new_user.id,
+                    "email": new_user.email,
+                    "type": "email_verify",
+                    "exp": datetime.now(timezone.utc) + timedelta(days=7),
+                },
+                settings.SECRET_KEY,
+                algorithm=settings.ALGORITHM,
+            )
+            base_url = str(request.base_url).rstrip("/")
+            verify_url = f"{base_url}/api/v1/auth/verify-email?token={verify_token}"
+            login_url = f"{base_url}/login"
+            body_text = (
+                f"Hi {new_user.full_name},\n\n"
+                f"Your Finavenue ExecFlow account has been created.\n"
+                f"Employee ID: {new_user.employee_id}\n"
+                f"Email: {new_user.email}\n\n"
+                f"Step 1: Verify & link your email:\n{verify_url}\n\n"
+                f"Step 2: Log in at {login_url} and click 'Sign in & Connect Google Account' inside My Profile to sync your live Google Calendar.\n\n"
+                f"— Finavenue Management Execution System (ExecFlow)"
+            )
+            body_html = (
+                f"<div style='font-family:Arial,sans-serif;max-width:560px;color:#1e293b;'>"
+                f"<h2 style='color:#0f766e;'>Welcome to Finavenue ExecFlow</h2>"
+                f"<p>Hi <strong>{new_user.full_name}</strong>,</p>"
+                f"<p>Your account has been created:</p>"
+                f"<p style='background:#f8fafc;border:1px solid #e2e8f0;padding:12px;border-radius:8px;'>"
+                f"<strong>Employee ID:</strong> {new_user.employee_id}<br/>"
+                f"<strong>Email:</strong> {new_user.email}</p>"
+                f"<p><a href='{verify_url}' style='display:inline-block;background:#0f766e;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;'>Verify &amp; Link My Email</a></p>"
+                f"<p style='font-size:12px;color:#64748b;'>After logging in at <a href='{login_url}'>{login_url}</a>, open <strong>My Profile</strong> and click <strong>Sign in &amp; Connect Google Account</strong> to sync your live Google Calendar.</p>"
+                f"</div>"
+            )
+            await send_email(
+                to_email=new_user.email,
+                subject="[ExecFlow] Verify & Link Your Account Email",
+                body_text=body_text,
+                body_html=body_html,
+            )
+    except Exception as mail_err:
+        print(f"Verification email notice: {mail_err}", flush=True)
     
     return new_user
 

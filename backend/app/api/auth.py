@@ -1,5 +1,9 @@
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi.responses import RedirectResponse
+from jose import jwt, JWTError
+from app.core.config import settings
+from app.models.calendar import GoogleCalendarConnection
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, or_, func
@@ -277,6 +281,59 @@ async def change_password(
     current_user.must_change_password = False
     await db.commit()
     return {"message": "Password updated successfully"}
+
+@router.get("/verify-email")
+async def verify_employee_email(
+    token: str,
+    db: AsyncSession = Depends(get_db)
+):
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        if payload.get("type") != "email_verify":
+            return RedirectResponse(url="/login?email_verified=false&error=invalid_token", status_code=302)
+        user_id = payload.get("sub")
+        email_claim = (payload.get("email") or "").strip().lower()
+    except JWTError:
+        return RedirectResponse(url="/login?email_verified=false&error=expired_or_invalid", status_code=302)
+
+    u_res = await db.execute(select(User).where(User.id == user_id))
+    user = u_res.scalar_one_or_none()
+    if not user:
+        return RedirectResponse(url="/login?email_verified=false&error=user_not_found", status_code=302)
+
+    if email_claim and user.email.lower() != email_claim:
+        return RedirectResponse(url="/login?email_verified=false&error=email_mismatch", status_code=302)
+
+    cal_res = await db.execute(
+        select(GoogleCalendarConnection).where(GoogleCalendarConnection.user_id == user.id)
+    )
+    conn = cal_res.scalar_one_or_none()
+    if not conn:
+        conn = GoogleCalendarConnection(
+            user_id=user.id,
+            access_token=f"mock_verified_{user.id[:12]}",
+            calendar_id=user.email,
+            is_active=True,
+            last_sync_at=datetime.now(timezone.utc),
+        )
+        db.add(conn)
+    elif not conn.access_token or str(conn.access_token).startswith("mock_"):
+        conn.access_token = conn.access_token or f"mock_verified_{user.id[:12]}"
+        conn.calendar_id = user.email
+        conn.is_active = True
+        conn.last_sync_at = datetime.now(timezone.utc)
+    else:
+        conn.is_active = True
+
+    db.add(AuditLog(
+        user_id=user.id,
+        action="verify_email",
+        entity_type="user",
+        entity_id=user.id,
+        new_value=f'{{"email": "{user.email}", "verified": true}}'
+    ))
+    await db.commit()
+    return RedirectResponse(url="/login?email_verified=true", status_code=302)
 
 @router.get("/me", response_model=UserOut)
 async def get_me(current_user: User = Depends(get_current_user)):

@@ -9,7 +9,10 @@ import {
   Building,
   Mail,
   User,
-  BadgeCheck
+  BadgeCheck,
+  ExternalLink,
+  Copy,
+  Check
 } from 'lucide-react';
 import { api } from '../services/api';
 import { User as UserType } from '../types';
@@ -26,19 +29,69 @@ export const MyProfilePage: React.FC = () => {
   const [pwdSuccess, setPwdSuccess] = useState<string | null>(null);
   const [pwdError, setPwdError] = useState<string | null>(null);
 
+  // Google / Gmail link state
+  const [calStatus, setCalStatus] = useState<any>(null);
+  const [feedUrl, setFeedUrl] = useState<string | null>(null);
+  const [copiedFeed, setCopiedFeed] = useState(false);
+  const [linkFeedback, setLinkFeedback] = useState<string | null>(null);
+
+  const loadProfileAndLinks = async () => {
+    try {
+      const [u, cs, fu] = await Promise.all([
+        api.getCurrentUser(),
+        api.getCalendarStatus().catch(() => null),
+        api.getCalendarFeedUrl().catch(() => null),
+      ]);
+      setUser(u);
+      setCalStatus(cs);
+      setFeedUrl(fu?.feed_url || null);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    const loadProfile = async () => {
-      try {
-        const u = await api.getCurrentUser();
-        setUser(u);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    loadProfile();
+    loadProfileAndLinks();
   }, []);
+
+  const handleConnectGoogle = async () => {
+    try {
+      const res = await api.getOAuthConnectUrl();
+      if (res.is_demo_mode) {
+        setLinkFeedback(
+          'Live Google Sign-In requires GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI configured on Render. Meanwhile, you can use the .ics Calendar Feed URL below.'
+        );
+        return;
+      }
+      window.location.href = res.oauth_url;
+    } catch (err: any) {
+      setLinkFeedback(err.response?.data?.detail || 'Failed to start Google connection.');
+    }
+  };
+
+  const handleDisconnectGoogle = async () => {
+    try {
+      await api.disconnectCalendar();
+      await loadProfileAndLinks();
+      setLinkFeedback('Google account disconnected.');
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleCopyFeed = async () => {
+    if (!feedUrl) return;
+    try {
+      await navigator.clipboard.writeText(feedUrl);
+      setCopiedFeed(true);
+      setLinkFeedback('Calendar feed URL copied! In Google Calendar: Other calendars (+) → From URL → paste.');
+      setTimeout(() => setCopiedFeed(false), 3000);
+    } catch {
+      window.prompt('Copy this Calendar Feed URL:', feedUrl);
+    }
+  };
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -128,8 +181,87 @@ export const MyProfilePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Right 2 Columns: Change Password & Security Info */}
+        {/* Right 2 Columns: Gmail/Calendar Link, Change Password & Security Info */}
         <div className="md:col-span-2 space-y-6">
+          {/* Connect Gmail & Google Calendar Card */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <Mail className="w-5 h-5 text-teal-600" />
+                <h3 className="text-sm font-bold text-slate-900">Connect Gmail & Google Calendar</h3>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                  calStatus?.is_connected
+                    ? calStatus?.is_demo_mode
+                      ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {calStatus?.is_connected
+                  ? calStatus?.is_demo_mode
+                    ? 'Local Sync Mode'
+                    : 'Google Linked (Live)'
+                  : 'Not Connected'}
+              </span>
+            </div>
+
+            {linkFeedback && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800">
+                {linkFeedback}
+              </div>
+            )}
+
+            <div className="text-xs text-slate-600 space-y-1">
+              <div>
+                Registered Account Email:{' '}
+                <strong className="text-slate-900">{user.email}</strong>
+              </div>
+              {calStatus?.is_connected && (
+                <div>
+                  Linked Calendar Email:{' '}
+                  <strong className="text-slate-900">{calStatus.email || user.email}</strong>
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500">
+                Sign in with your Google account to link Gmail & live Google Calendar directly to your ExecFlow profile.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {calStatus?.is_connected && !calStatus?.is_demo_mode ? (
+                <button
+                  type="button"
+                  onClick={handleDisconnectGoogle}
+                  className="px-4 py-2 border border-slate-200 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-semibold transition"
+                >
+                  Disconnect Google
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleConnectGoogle}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition shadow-xs"
+                >
+                  <ExternalLink size={13} />
+                  Sign in & Connect Google Account
+                </button>
+              )}
+
+              {feedUrl && (
+                <button
+                  type="button"
+                  onClick={handleCopyFeed}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl text-xs font-semibold transition"
+                >
+                  {copiedFeed ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                  {copiedFeed ? 'Feed URL Copied!' : 'Copy Calendar Feed URL (.ics)'}
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Change Password Card */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-5">
             <div className="flex items-center gap-2 pb-3 border-b border-slate-100">

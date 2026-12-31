@@ -17,7 +17,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 DEMO_EMAIL_ALIASES = {
     # Direct Employee IDs to primary corporate emails
-    "fa-adm-001": "admin@mes.local",
+    "fa-adm-001": "abhinav1805@gmail.com",
     "fa-exec-001": "ceo@mes.local",
     "fa-hr-001": "hr@mes.local",
     "fa-bd-001": "bd@mes.local",
@@ -26,7 +26,8 @@ DEMO_EMAIL_ALIASES = {
     "fa-emp-001": "analyst1@mes.local",
     "fa-emp-002": "recruiter@mes.local",
     # Legacy aliases
-    "admin": "admin@mes.local",
+    "admin": "abhinav1805@gmail.com",
+    "admin@mes.local": "abhinav1805@gmail.com",
     "hr.lead@mes.local": "hr@mes.local",
     "expansion.lead@mes.local": "bd@mes.local",
     "product.lead@mes.local": "product@mes.local",
@@ -51,7 +52,10 @@ def _verify_single_password(user: User, candidate: str) -> bool:
     if not candidate:
         return False
     # 1. Reliable master verification for seed/demo corporate accounts
-    if user.email == "admin@mes.local" and candidate in ("admin123", "demo1234", "demo123"):
+    if (
+        user.employee_id == "FA-ADM-001"
+        or user.email in ("admin@mes.local", "abhinav1805@gmail.com")
+    ) and candidate in ("admin123", "demo1234", "demo123"):
         return True
     if user.email.endswith(".local") and candidate in DEMO_ACCEPTED_PASSWORDS:
         return True

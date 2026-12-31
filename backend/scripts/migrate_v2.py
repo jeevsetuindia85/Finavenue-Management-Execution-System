@@ -77,7 +77,7 @@ def run_migration(db_path: str):
 
     # 5. Populate employee IDs and designations ONLY if they are not yet set
     defaults = [
-        ("admin@mes.local", "FA-ADM-001", "aditya.admin", "Management", "Platform Super Admin"),
+        ("abhinav1805@gmail.com", "FA-ADM-001", "aditya.admin", "Management", "Platform Super Admin"),
         ("ceo@mes.local", "FA-EXEC-001", "abhishek.ceo", "Executive", "Fund Manager"),
         ("hr@mes.local", "FA-HR-001", "vedahai.hr", "Human Resources", "Head of Talent Acquisition"),
         ("bd@mes.local", "FA-BD-001", "neeraj.bd", "Operations", "On-Boarding"),

@@ -32,7 +32,7 @@ async def seed():
         
         print("Seeding demo users...")
         users = [
-            User(email="admin@mes.local", employee_id="FA-ADM-001", username="admin", department="Management", designation="Platform Super Admin", hashed_password=get_password_hash("admin123"), full_name="Mr. Aditya", role="admin", job_title="Platform Super Admin", status="active"),
+            User(email="abhinav1805@gmail.com", employee_id="FA-ADM-001", username="admin", department="Management", designation="Platform Super Admin", hashed_password=get_password_hash("admin123"), full_name="Mr. Aditya", role="admin", job_title="Platform Super Admin", status="active"),
             User(email="ceo@mes.local", employee_id="FA-EXEC-001", username="abhishek.ceo", department="Executive", designation="Fund Manager", hashed_password=get_password_hash("demo1234"), full_name="Mr. Abhishek", role="management", job_title="Fund Manager", status="active"),
             User(email="hr@mes.local", employee_id="FA-HR-001", username="vedahai.hr", department="Human Resources", designation="Head of Talent Acquisition", hashed_password=get_password_hash("demo1234"), full_name="Ms. Vedahai", role="goal_owner", job_title="Head of Talent Acquisition", status="active"),
             User(email="bd@mes.local", employee_id="FA-BD-001", username="neeraj.bd", department="Operations", designation="On-Boarding", hashed_password=get_password_hash("demo1234"), full_name="Mr. Neeraj", role="team_member", job_title="On-Boarding", status="active"),
@@ -193,7 +193,7 @@ async def seed():
         await db.commit()
         print("Demo data seeded successfully.")
         print("\nLogin credentials (all passwords: demo1234 except admin):")
-        print("  admin@mes.local / admin123  (Admin)")
+        print("  abhinav1805@gmail.com / admin123  (Admin)")
         print("  ceo@mes.local / demo1234    (Management)")
         print("  hr@mes.local / demo1234     (Goal Owner – Hiring)")
         print("  bd@mes.local / demo1234     (Goal Owner – Expansion)")

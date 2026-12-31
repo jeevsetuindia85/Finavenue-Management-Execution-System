@@ -122,10 +122,11 @@ export const CalendarPage: React.FC = () => {
     try {
       const res = await api.getOAuthConnectUrl();
       if (res.is_demo_mode) {
-        // Trigger demo OAuth flow directly
-        window.location.href = res.oauth_url;
+        setSyncFeedback(
+          'Live Google Sign-In is not configured on Render yet. Add GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI in Render Environment Variables to enable authenticated Gmail & Google Calendar login.'
+        );
       } else {
-        window.open(res.oauth_url, '_blank');
+        window.location.href = res.oauth_url;
       }
     } catch (err) {
       console.error(err);
@@ -180,12 +181,19 @@ export const CalendarPage: React.FC = () => {
       </div>
 
       {/* Sync Feedback Message */}
-      {syncFeedback && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-medium text-emerald-800 flex items-center gap-2 animate-in fade-in">
-          <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
-          {syncFeedback}
-        </div>
-      )}
+      {syncFeedback && (() => {
+        const isWarn = /not configured|failed|local sync mode|error/i.test(syncFeedback);
+        return (
+          <div className={`p-3 rounded-xl text-xs font-medium flex items-center gap-2 animate-in fade-in border ${
+            isWarn
+              ? 'bg-amber-50 border-amber-200 text-amber-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}>
+            <CheckCircle2 size={15} className={`${isWarn ? 'text-amber-600' : 'text-emerald-600'} shrink-0`} />
+            {syncFeedback}
+          </div>
+        );
+      })()}
 
       {/* Google Calendar Connection Status Bar */}
       <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">

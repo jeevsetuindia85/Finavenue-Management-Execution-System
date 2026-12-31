@@ -16,7 +16,9 @@ import {
   CheckCircle2,
   BadgeCheck,
   Building,
-  Briefcase
+  Briefcase,
+  Mail,
+  Link2
 } from 'lucide-react';
 import { api } from '../services/api';
 import { User, TeamMemberStats } from '../types';
@@ -59,11 +61,13 @@ export const AdminTeamPage: React.FC = () => {
   const [editUser, setEditUser] = useState<TeamMemberStats | null>(null);
   const [editForm, setEditForm] = useState({
     full_name: '',
+    email: '',
     department: '',
     designation: '',
     role: 'team_member'
   });
   const [editLoading, setEditLoading] = useState(false);
+  const [linkingId, setLinkingId] = useState<string | number | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const fetchData = async () => {
@@ -193,8 +197,10 @@ export const AdminTeamPage: React.FC = () => {
 
     try {
       setEditLoading(true);
-      const updated = await api.adminUpdateEmployee(editUser.id, {
+      const cleanEmail = editForm.email.trim().toLowerCase();
+      await api.adminUpdateEmployee(editUser.id, {
         full_name: editForm.full_name.trim(),
+        email: cleanEmail,
         department: editForm.department.trim(),
         designation: editForm.designation.trim(),
         role: editForm.role as any
@@ -208,6 +214,7 @@ export const AdminTeamPage: React.FC = () => {
                 ...m,
                 full_name: editForm.full_name.trim(),
                 name: editForm.full_name.trim(),
+                email: cleanEmail,
                 department: editForm.department.trim(),
                 designation: editForm.designation.trim(),
                 role: editForm.role
@@ -222,6 +229,7 @@ export const AdminTeamPage: React.FC = () => {
             ? {
                 ...u,
                 full_name: editForm.full_name.trim(),
+                email: cleanEmail,
                 department: editForm.department.trim(),
                 designation: editForm.designation.trim(),
                 role: editForm.role as any
@@ -230,7 +238,7 @@ export const AdminTeamPage: React.FC = () => {
         )
       );
 
-      setSuccessMessage(`Team member "${editForm.full_name}" details updated successfully!`);
+      setSuccessMessage(`Team member "${editForm.full_name}" (${cleanEmail}) updated successfully!`);
       setTimeout(() => setSuccessMessage(null), 5000);
       setEditUser(null);
       await fetchData();
@@ -238,6 +246,30 @@ export const AdminTeamPage: React.FC = () => {
       alert(err.response?.data?.detail || 'Failed to update employee details.');
     } finally {
       setEditLoading(false);
+    }
+  };
+
+  const handleLinkEmail = async (member: TeamMemberStats) => {
+    const entered = window.prompt(
+      `Enter Email ID to link for ${member.full_name} (${member.employee_id}) for notifications & calendar:`,
+      member.email || ''
+    );
+    if (entered === null) return;
+    const targetEmail = entered.trim().toLowerCase();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      alert('Please enter a valid email address.');
+      return;
+    }
+    try {
+      setLinkingId(member.id);
+      const res = await api.adminLinkEmail(member.id, targetEmail);
+      setSuccessMessage(res.message || `Email ${targetEmail} linked successfully!`);
+      setTimeout(() => setSuccessMessage(null), 6000);
+      await fetchData();
+    } catch (err: any) {
+      alert(err.response?.data?.detail || 'Failed to link email account.');
+    } finally {
+      setLinkingId(null);
     }
   };
 
@@ -448,8 +480,21 @@ export const AdminTeamPage: React.FC = () => {
                     <td className="py-3.5 px-4">
                       <div className="font-bold text-slate-900">{member.full_name || (member as any).name || 'Member'}</div>
                       <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                        {member.email || '-'}
+                        <Mail size={10} className="text-slate-400 shrink-0" />
+                        <span>{member.email || '-'}</span>
                       </div>
+                      {member.calendar_connected ? (
+                        <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <Link2 size={9} />
+                          {member.calendar_is_live
+                            ? `Google Linked: ${member.calendar_email || member.email}`
+                            : `Email Linked: ${member.calendar_email || member.email}`}
+                        </div>
+                      ) : (
+                        <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-50 text-slate-400 border border-slate-200">
+                          Email not linked
+                        </div>
+                      )}
                     </td>
 
                     {/* Department & Designation */}
@@ -519,15 +564,30 @@ export const AdminTeamPage: React.FC = () => {
                             setEditUser(member);
                             setEditForm({
                               full_name: member.full_name,
+                              email: member.email || '',
                               department: member.department,
                               designation: member.designation,
                               role: member.role
                             });
                           }}
                           className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
-                          title="Edit Details"
+                          title="Edit Details & Email"
                         >
                           <Edit2 size={13} />
+                        </button>
+
+                        {/* Link Email / Calendar Button */}
+                        <button
+                          onClick={() => handleLinkEmail(member)}
+                          disabled={linkingId === member.id}
+                          className={`p-1.5 rounded-lg transition ${
+                            member.calendar_connected
+                              ? 'text-teal-600 hover:bg-teal-50'
+                              : 'text-slate-500 hover:text-teal-700 hover:bg-teal-50'
+                          }`}
+                          title={member.calendar_connected ? `Linked: ${member.calendar_email || member.email} (click to update)` : 'Link Email for Updates & Calendar'}
+                        >
+                          <Link2 size={13} />
                         </button>
 
                         {/* Reset Password Button */}
@@ -801,6 +861,20 @@ export const AdminTeamPage: React.FC = () => {
                   required
                   value={editForm.full_name}
                   onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })}
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Email ID (for notifications & calendar link)
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={editForm.email}
+                  onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                  placeholder="name@company.com"
                   className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800"
                 />
               </div>

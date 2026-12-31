@@ -37,6 +37,21 @@ export const CalendarPage: React.FC = () => {
   };
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get('connected');
+    const emailParam = params.get('email');
+    const modeParam = params.get('mode');
+    if (connected === 'true') {
+      setSyncFeedback(
+        modeParam === 'live'
+          ? `Google Calendar connected live to ${emailParam || 'your Google account'}.`
+          : `Calendar linked in local sync mode for ${emailParam || 'your account'}. Set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET on Render to sync directly to Google Calendar.`
+      );
+      window.history.replaceState({}, '', '/calendar');
+    } else if (connected === 'false') {
+      setSyncFeedback(`Failed to connect Google Calendar (${params.get('error') || 'unknown error'}).`);
+      window.history.replaceState({}, '', '/calendar');
+    }
     fetchCalendar();
   }, []);
 
@@ -128,23 +143,49 @@ export const CalendarPage: React.FC = () => {
             <CalendarIcon size={20} />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-bold text-slate-900 text-sm">Google Calendar OAuth Integration</h3>
               <span
                 className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                   status?.is_connected
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    ? status?.is_demo_mode
+                      ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                     : 'bg-slate-100 text-slate-600'
                 }`}
               >
-                {status?.is_connected ? 'Connected & Active' : 'Not Connected'}
+                {status?.is_connected
+                  ? status?.is_demo_mode
+                    ? 'Local Sync Mode'
+                    : 'Connected & Live'
+                  : 'Not Connected'}
               </span>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {status?.is_connected
-                ? `Synchronized with ${status.calendar_id || 'primary'} calendar. Last sync: ${status.last_sync_at ? new Date(status.last_sync_at).toLocaleTimeString() : 'Just now'}.`
-                : 'Connect your corporate Google account to sync review cadences, milestones, and interview panels.'}
-            </p>
+            <div className="text-xs text-slate-600 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+              {status?.is_connected ? (
+                <>
+                  <span>
+                    Linked Email:{' '}
+                    <strong className="text-slate-900 font-semibold">
+                      {status.email || status.calendar_id || 'Unknown'}
+                    </strong>
+                  </span>
+                  <span className="text-slate-400">•</span>
+                  <span className="text-slate-500">
+                    Last sync: {status.last_sync_at ? new Date(status.last_sync_at).toLocaleString() : 'Just now'}
+                  </span>
+                </>
+              ) : (
+                <span className="text-slate-500">
+                  Connect your corporate Google account to sync review cadences, milestones, and interview panels.
+                </span>
+              )}
+            </div>
+            {status?.is_connected && status?.is_demo_mode && (
+              <p className="text-[11px] text-amber-700 mt-1">
+                Note: Live Google Calendar push requires <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code>, and <code>GOOGLE_REDIRECT_URI</code> configured on Render.
+              </p>
+            )}
           </div>
         </div>
 
@@ -176,6 +217,7 @@ export const CalendarPage: React.FC = () => {
               { id: 'all', label: 'All Scheduled Items' },
               { id: 'review', label: 'Weekly Reviews' },
               { id: 'activity', label: 'Activities' },
+              { id: 'interview', label: 'Interviews' },
               { id: 'conference', label: 'Conferences' },
               { id: 'site_visit', label: 'Site Visits' },
             ].map((t) => (

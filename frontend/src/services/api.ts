@@ -429,6 +429,10 @@ export const api = {
     const res = await apiClient.patch<User>(`/users/${id}`, data);
     return res.data;
   },
+  async adminLinkEmail(id: string | number, email?: string) {
+    const res = await apiClient.post(`/users/${id}/link-email`, { email });
+    return res.data;
+  },
   async adminResetPassword(id: string | number, new_password: string) {
     const res = await apiClient.post(`/users/${id}/reset-password`, { new_password });
     return res.data;

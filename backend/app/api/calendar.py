@@ -1,6 +1,8 @@
 import uuid
 from datetime import datetime, date, timedelta, timezone
 from typing import List, Optional
+from urllib.parse import quote
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,44 +38,53 @@ async def get_connection_status(
             email=None,
             calendar_id=None,
             last_sync_at=None,
-            is_active=False
+            is_active=False,
+            is_demo_mode=False,
         )
+    is_demo = str(conn.access_token or "").startswith("mock_")
+    linked_email = (
+        conn.calendar_id
+        if (conn.calendar_id and "@" in conn.calendar_id)
+        else current_user.email
+    )
     return GoogleCalendarConnectionOut(
         is_connected=True,
-        email=current_user.email,
+        email=linked_email,
         calendar_id=conn.calendar_id or "primary",
         last_sync_at=conn.last_sync_at,
-        is_active=conn.is_active
+        is_active=conn.is_active,
+        is_demo_mode=is_demo,
     )
 
 @router.get("/oauth/connect")
 async def get_oauth_url(
     current_user: User = Depends(get_current_user)
 ):
-    if not settings.GOOGLE_CLIENT_ID:
-        # Return development authorization URL that can directly complete in demo mode
+    if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
+        # Return local mode URL that redirects cleanly back to /calendar
         return {
             "oauth_url": f"/api/v1/calendar/oauth/callback?code=mock_oauth_code_{current_user.id}&state=demo_mode",
             "is_demo_mode": True,
-            "message": "Google Client ID not configured in .env. Running in verified demo integration mode."
+            "message": "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET not configured on server. Linking in local sync mode."
         }
     
-    # Live Google OAuth 2.0 URL
+    # Live Google OAuth 2.0 URL (includes userinfo.email so we display the exact linked email)
     scopes = [
         "https://www.googleapis.com/auth/calendar.events",
-        "https://www.googleapis.com/auth/calendar.readonly"
+        "https://www.googleapis.com/auth/calendar.readonly",
+        "https://www.googleapis.com/auth/userinfo.email",
     ]
-    scope_str = "%20".join(scopes)
-    redirect_uri = settings.GOOGLE_REDIRECT_URI
+    scope_str = quote(" ".join(scopes), safe="")
+    redirect_uri = quote(settings.GOOGLE_REDIRECT_URI, safe="")
     url = (
         f"https://accounts.google.com/o/oauth2/v2/auth?"
-        f"client_id={settings.GOOGLE_CLIENT_ID}&"
+        f"client_id={quote(settings.GOOGLE_CLIENT_ID, safe='')}&"
         f"redirect_uri={redirect_uri}&"
         f"response_type=code&"
         f"scope={scope_str}&"
         f"access_type=offline&"
         f"prompt=consent&"
-        f"state={current_user.id}"
+        f"state={quote(current_user.id, safe='')}"
     )
     return {"oauth_url": url, "is_demo_mode": False}
 
@@ -83,40 +94,99 @@ async def oauth_callback(
     state: Optional[str] = None,
     db: AsyncSession = Depends(get_db)
 ):
-    # In live mode or demo mode, create or update connection
-    user_id = state
-    if not user_id or user_id == "demo_mode":
-        # default to first user or fallback
-        pass
-    
-    # If code is mock or state is user_id
-    if state and state.startswith("demo_mode"):
-        user_id = code.replace("mock_oauth_code_", "")
-    
-    if user_id:
-        u_res = await db.execute(select(User).where(User.id == user_id))
-        user = u_res.scalar_one_or_none()
-        if user:
-            res = await db.execute(select(GoogleCalendarConnection).where(GoogleCalendarConnection.user_id == user.id))
-            conn = res.scalar_one_or_none()
+    is_mock = code.startswith("mock_oauth_code_") or (state and state.startswith("demo_mode"))
+    user_id = code.replace("mock_oauth_code_", "") if is_mock else state
+
+    if not user_id:
+        return RedirectResponse(url="/calendar?connected=false&error=missing_user", status_code=302)
+
+    u_res = await db.execute(select(User).where(User.id == user_id))
+    user = u_res.scalar_one_or_none()
+    if not user:
+        return RedirectResponse(url="/calendar?connected=false&error=user_not_found", status_code=302)
+
+    res = await db.execute(select(GoogleCalendarConnection).where(GoogleCalendarConnection.user_id == user.id))
+    conn = res.scalar_one_or_none()
+
+    if not is_mock and settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET:
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                tok_resp = await client.post(
+                    "https://oauth2.googleapis.com/token",
+                    data={
+                        "code": code,
+                        "client_id": settings.GOOGLE_CLIENT_ID,
+                        "client_secret": settings.GOOGLE_CLIENT_SECRET,
+                        "redirect_uri": settings.GOOGLE_REDIRECT_URI,
+                        "grant_type": "authorization_code",
+                    },
+                )
+                if tok_resp.status_code != 200:
+                    return RedirectResponse(url="/calendar?connected=false&error=token_exchange_failed", status_code=302)
+                tok_data = tok_resp.json()
+                access_token = tok_data.get("access_token")
+                refresh_token = tok_data.get("refresh_token")
+                expires_in = int(tok_data.get("expires_in", 3600))
+
+                google_email = user.email
+                info_resp = await client.get(
+                    "https://www.googleapis.com/oauth2/v2/userinfo",
+                    headers={"Authorization": f"Bearer {access_token}"},
+                )
+                if info_resp.status_code == 200:
+                    google_email = info_resp.json().get("email") or google_email
+
             if not conn:
                 conn = GoogleCalendarConnection(
                     user_id=user.id,
-                    access_token=f"mock_token_{uuid.uuid4().hex[:16]}",
-                    refresh_token=f"mock_refresh_{uuid.uuid4().hex[:16]}",
-                    token_expiry=datetime.now(timezone.utc) + timedelta(days=30),
-                    calendar_id="primary",
+                    access_token=access_token,
+                    refresh_token=refresh_token,
+                    token_expiry=datetime.now(timezone.utc) + timedelta(seconds=expires_in),
+                    calendar_id=google_email,
                     is_active=True,
                     last_sync_at=datetime.now(timezone.utc),
                 )
                 db.add(conn)
             else:
-                conn.access_token = f"mock_token_{uuid.uuid4().hex[:16]}"
+                conn.access_token = access_token
+                if refresh_token:
+                    conn.refresh_token = refresh_token
+                conn.token_expiry = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
+                conn.calendar_id = google_email
                 conn.is_active = True
                 conn.last_sync_at = datetime.now(timezone.utc)
             await db.commit()
-    
-    return {"status": "success", "message": "Google Calendar connected successfully."}
+            return RedirectResponse(
+                url=f"/calendar?connected=true&mode=live&email={quote(google_email, safe='')}",
+                status_code=302,
+            )
+        except Exception as e:
+            print(f"Google OAuth callback error: {e}", flush=True)
+            return RedirectResponse(url="/calendar?connected=false&error=oauth_exception", status_code=302)
+
+    # Local / demo mode link
+    if not conn:
+        conn = GoogleCalendarConnection(
+            user_id=user.id,
+            access_token=f"mock_token_{uuid.uuid4().hex[:16]}",
+            refresh_token=f"mock_refresh_{uuid.uuid4().hex[:16]}",
+            token_expiry=datetime.now(timezone.utc) + timedelta(days=30),
+            calendar_id=user.email,
+            is_active=True,
+            last_sync_at=datetime.now(timezone.utc),
+        )
+        db.add(conn)
+    else:
+        conn.access_token = f"mock_token_{uuid.uuid4().hex[:16]}"
+        conn.calendar_id = user.email
+        conn.is_active = True
+        conn.last_sync_at = datetime.now(timezone.utc)
+    await db.commit()
+
+    return RedirectResponse(
+        url=f"/calendar?connected=true&mode=demo&email={quote(user.email, safe='')}",
+        status_code=302,
+    )
 
 @router.post("/disconnect")
 async def disconnect_calendar(
@@ -262,43 +332,105 @@ async def trigger_calendar_sync(
     if not conn:
         conn = GoogleCalendarConnection(
             user_id=current_user.id,
-            access_token="mock_synced_token",
-            calendar_id="primary",
+            access_token=f"mock_synced_{uuid.uuid4().hex[:12]}",
+            calendar_id=current_user.email,
             is_active=True,
             last_sync_at=datetime.now(timezone.utc),
         )
         db.add(conn)
     else:
         conn.last_sync_at = datetime.now(timezone.utc)
+        if not conn.calendar_id or conn.calendar_id == "primary":
+            conn.calendar_id = current_user.email
     
     await db.commit()
     
     # Retrieve all current events
     events = await list_calendar_events(db=db, current_user=current_user)
+    is_live = bool(conn.access_token and not str(conn.access_token).startswith("mock_"))
+    linked_email = conn.calendar_id if (conn.calendar_id and "@" in conn.calendar_id) else current_user.email
+    synced_count = 0
+    failed_count = 0
     
-    # Register event mappings
+    # Register / push event mappings
     for ev in events:
         map_res = await db.execute(
             select(CalendarEventMapping).where(
-                and_(CalendarEventMapping.entity_id == ev.entity_id, CalendarEventMapping.user_id == current_user.id)
+                and_(
+                    CalendarEventMapping.entity_id == ev.entity_id,
+                    CalendarEventMapping.entity_type == ev.entity_type,
+                    CalendarEventMapping.user_id == current_user.id,
+                )
             )
         )
         mapping = map_res.scalar_one_or_none()
+        google_event_id = mapping.google_event_id if mapping else (ev.google_event_id or f"gev_{ev.id}")
+
+        if is_live:
+            try:
+                body = {
+                    "summary": ev.title,
+                    "description": ev.description or "",
+                    "location": ev.location or "",
+                    "start": {"dateTime": ev.start_time.isoformat(), "timeZone": "Asia/Kolkata"},
+                    "end": {"dateTime": ev.end_time.isoformat(), "timeZone": "Asia/Kolkata"},
+                }
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    hdr = {"Authorization": f"Bearer {conn.access_token}", "Content-Type": "application/json"}
+                    if mapping and mapping.google_event_id and not mapping.google_event_id.startswith("g_event_"):
+                        gr = await client.patch(
+                            f"https://www.googleapis.com/calendar/v3/calendars/primary/events/{mapping.google_event_id}",
+                            headers=hdr,
+                            json=body,
+                        )
+                    else:
+                        gr = await client.post(
+                            "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+                            headers=hdr,
+                            json=body,
+                        )
+                    if gr.status_code in (200, 201):
+                        google_event_id = gr.json().get("id", google_event_id)
+                        synced_count += 1
+                    else:
+                        failed_count += 1
+                        continue
+            except Exception:
+                failed_count += 1
+                continue
+        else:
+            synced_count += 1
+
         if not mapping:
             mapping = CalendarEventMapping(
                 entity_type=ev.entity_type,
                 entity_id=ev.entity_id,
-                google_event_id=ev.google_event_id or f"gev_{ev.id}",
+                google_event_id=google_event_id,
                 user_id=current_user.id,
                 last_synced_at=datetime.now(timezone.utc),
-                sync_status="synced"
+                sync_status="synced" if is_live else "local_only",
             )
             db.add(mapping)
+        else:
+            mapping.google_event_id = google_event_id
+            mapping.last_synced_at = datetime.now(timezone.utc)
+            mapping.sync_status = "synced" if is_live else "local_only"
     await db.commit()
     
+    if is_live:
+        msg = f"Synchronized {synced_count} events to live Google Calendar ({linked_email})."
+        if failed_count:
+            msg += f" {failed_count} failed."
+    else:
+        msg = (
+            f"Registered {synced_count} schedule events locally for {linked_email}. "
+            "To push events directly to Google Calendar, configure GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, "
+            "and GOOGLE_REDIRECT_URI on Render and reconnect."
+        )
+
     return SyncResultOut(
-        synced_count=len(events),
-        failed_count=0,
-        message=f"Successfully synchronized {len(events)} events with Google Calendar.",
+        synced_count=synced_count,
+        failed_count=failed_count,
+        message=msg,
         events=events
     )

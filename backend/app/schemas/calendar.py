@@ -8,6 +8,7 @@ class GoogleCalendarConnectionOut(BaseModel):
     calendar_id: Optional[str] = None
     last_sync_at: Optional[datetime] = None
     is_active: bool = False
+    is_demo_mode: bool = False
 
 class CalendarEventCreate(BaseModel):
     title: str

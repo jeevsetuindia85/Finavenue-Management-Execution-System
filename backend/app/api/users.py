@@ -11,6 +11,11 @@ from app.core.security import get_current_user, require_roles, get_password_hash
 from app.models.user import User, UserRole, UserStatus
 from app.models.activity import Activity
 from app.models.audit import AuditLog
+from app.models.calendar import GoogleCalendarConnection
+from pydantic import BaseModel as _BaseModel
+
+class LinkEmailRequest(_BaseModel):
+    email: Optional[str] = None
 from app.schemas.user import (
     UserOut, UserCreate, UserUpdate, ResetPasswordRequest
 )
@@ -68,6 +73,20 @@ async def get_team_management_stats(
         
         productivity = round((completed_tasks / total_tasks * 100), 1) if total_tasks > 0 else 0.0
         
+        cal_res = await db.execute(
+            select(GoogleCalendarConnection).where(GoogleCalendarConnection.user_id == u.id)
+        )
+        cal_conn = cal_res.scalar_one_or_none()
+        cal_connected = bool(cal_conn and cal_conn.is_active and cal_conn.access_token)
+        cal_is_live = bool(cal_connected and not str(cal_conn.access_token or "").startswith("mock_"))
+        cal_email = None
+        if cal_connected:
+            cal_email = (
+                cal_conn.calendar_id
+                if (cal_conn.calendar_id and "@" in cal_conn.calendar_id)
+                else u.email
+            )
+
         employee_performance.append({
             "id": u.id,
             "employee_id": u.employee_id or f"FA-EMP-{str(u.id)[:4].upper()}",
@@ -89,7 +108,11 @@ async def get_team_management_stats(
             "overdue_tasks": overdue_tasks,
             "overdue_count": overdue_tasks,
             "productivity_pct": productivity,
-            "last_login": u.last_login.isoformat() if u.last_login else None
+            "last_login": u.last_login.isoformat() if u.last_login else None,
+            "calendar_connected": cal_connected,
+            "calendar_email": cal_email,
+            "calendar_is_live": cal_is_live,
+            "calendar_last_sync": cal_conn.last_sync_at.isoformat() if (cal_conn and cal_conn.last_sync_at) else None,
         })
         
     return {
@@ -227,6 +250,26 @@ async def update_employee_profile(
         raise HTTPException(status_code=404, detail="User not found")
         
     update_data = user_in.model_dump(exclude_unset=True)
+
+    # Validate & normalize email updates (check duplicates across other users)
+    if "email" in update_data and update_data["email"] is not None:
+        new_email = update_data["email"].strip().lower()
+        if not new_email or "@" not in new_email or "." not in new_email.split("@")[-1]:
+            raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+        dup_res = await db.execute(
+            select(User).where(func.lower(User.email) == new_email, User.id != user.id)
+        )
+        if dup_res.scalar_one_or_none():
+            raise HTTPException(status_code=400, detail="Another account is already using this email address.")
+        update_data["email"] = new_email
+        # Keep calendar_id in sync if user is in demo/local mode (never overwrite a live Google email)
+        cal_res = await db.execute(
+            select(GoogleCalendarConnection).where(GoogleCalendarConnection.user_id == user.id)
+        )
+        cal_conn = cal_res.scalar_one_or_none()
+        if cal_conn and str(cal_conn.access_token or "").startswith("mock_"):
+            cal_conn.calendar_id = new_email
+
     # Ensure designation and job_title are kept in sync
     if "designation" in update_data and "job_title" not in update_data:
         update_data["job_title"] = update_data["designation"]
@@ -251,6 +294,88 @@ async def update_employee_profile(
     await db.commit()
     
     return user
+
+@router.post("/{user_id}/link-email")
+async def link_employee_email(
+    user_id: str,
+    req: LinkEmailRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if not is_admin(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Only Administrators can link employee email accounts."
+        )
+
+    result = await db.execute(
+        select(User).where(
+            or_(
+                User.id == user_id,
+                User.employee_id == user_id,
+                User.email == user_id
+            )
+        )
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    target_email = (req.email or user.email).strip().lower()
+    if not target_email or "@" not in target_email or "." not in target_email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+
+    if target_email != user.email.lower():
+        dup_res = await db.execute(
+            select(User).where(func.lower(User.email) == target_email, User.id != user.id)
+        )
+        if dup_res.scalar_one_or_none():
+            raise HTTPException(status_code=400, detail="Another account is already using this email address.")
+        user.email = target_email
+
+    cal_res = await db.execute(
+        select(GoogleCalendarConnection).where(GoogleCalendarConnection.user_id == user.id)
+    )
+    cal_conn = cal_res.scalar_one_or_none()
+    if not cal_conn:
+        cal_conn = GoogleCalendarConnection(
+            user_id=user.id,
+            access_token=f"mock_linked_{uuid.uuid4().hex[:16]}",
+            calendar_id=target_email,
+            is_active=True,
+            last_sync_at=datetime.now(timezone.utc),
+        )
+        db.add(cal_conn)
+    elif str(cal_conn.access_token or "").startswith("mock_") or not cal_conn.access_token:
+        cal_conn.access_token = f"mock_linked_{uuid.uuid4().hex[:16]}"
+        cal_conn.calendar_id = target_email
+        cal_conn.is_active = True
+        cal_conn.last_sync_at = datetime.now(timezone.utc)
+    else:
+        # Preserve live Google OAuth token, only ensure active status
+        cal_conn.is_active = True
+
+    audit = AuditLog(
+        user_id=current_user.id,
+        action="link_email",
+        entity_type="user",
+        entity_id=user.id,
+        new_value=json.dumps({"email": target_email, "calendar_linked": True})
+    )
+    db.add(audit)
+    await db.commit()
+
+    is_live = bool(cal_conn.access_token and not str(cal_conn.access_token).startswith("mock_"))
+    return {
+        "status": "success",
+        "email": user.email,
+        "calendar_email": cal_conn.calendar_id if (cal_conn.calendar_id and "@" in cal_conn.calendar_id) else user.email,
+        "calendar_is_live": is_live,
+        "message": (
+            f"Email {user.email} linked for {user.full_name} "
+            + ("(live Google Calendar OAuth active)." if is_live else "(registered for updates; connect Google OAuth for live calendar sync).")
+        ),
+    }
 
 @router.post("/{user_id}/reset-password")
 async def admin_reset_password(

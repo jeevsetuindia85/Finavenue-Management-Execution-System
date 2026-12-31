@@ -539,6 +539,10 @@ export interface TeamMemberStats {
   under_review_count: number;
   overdue_count: number;
   productivity_pct: number;
+  calendar_connected?: boolean;
+  calendar_email?: string | null;
+  calendar_is_live?: boolean;
+  calendar_last_sync?: string | null;
 }
 
 export interface EmployeeDashboardData {
